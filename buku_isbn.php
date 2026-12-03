@@ -30,7 +30,6 @@ if ($tahun_filter) {
   <link href="assets/css/main.css" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
 
-
   <style>
     .table-custom {
       background-color: white;
@@ -115,7 +114,6 @@ if ($tahun_filter) {
   </style>
 
   <script>
-
     document.addEventListener('DOMContentLoaded', function () {
       const buttons = document.querySelectorAll('.toggle-text');
       buttons.forEach(button => {
@@ -136,9 +134,7 @@ if ($tahun_filter) {
         });
       });
     });
-    
   </script>
-
 
 </head>
 
@@ -164,13 +160,11 @@ if ($tahun_filter) {
             </ul>
           </li>
           <li><a href="akreditasi.php">Akreditasi</a></li>
-          <li class="dropdown">
-            <a href=""><span>Program Fasilitasi P4M</span><i class="bi bi-chevron-down toggle-dropdown"></i></a>
-            <ul>
-                <li><a href="buku_isbn.php">Buku ISBN</a></li>
-                <li><a href="video_digital.php">Video Digital</a></li>
-            </ul>
-          </li>
+          
+          <!-- ===== NAVBAR YANG UDAH DIBERSIHIN ===== -->
+          <li><a href="program_fasilitasi.php">Program Fasilitasi P4M</a></li>
+          <!-- ======================================== -->
+
           <li><a href="berita.php">Berita</a></li>
         </ul>
         <i class="mobile-nav-toggle d-xl-none bi bi-list"></i>
@@ -193,9 +187,17 @@ if ($tahun_filter) {
       </div>
     </div><!-- End Page Title -->
 
-        <!-- Service Details Section -->
-        <section id="service-details" class="service-details section">
+    <!-- Service Details Section -->
+    <section id="service-details" class="service-details section">
       <div class="container">
+        
+        <!-- TOMBOL KEMBALI -->
+        <div class="mb-4" data-aos="fade-right">
+            <a href="program_fasilitasi.php" class="btn btn-outline-success rounded-pill px-4">
+                <i class="bi bi-arrow-left me-1"></i> Kembali ke Program Fasilitasi
+            </a>
+        </div>
+
         <div class="row gy-5">
 
           <!-- Sisi Kiri -->
@@ -334,7 +336,11 @@ if ($tahun_filter) {
             <li><a href="index.php#features">Aplikasi</a></li>
             <li><a href="https://e-kuesioner.polibatam.ac.id/polibatam">Layanan</a></li>
             <li><a href="akreditasi.php">Akreditasi</a></li>
-            <li><a href="buku_isbn.php">Program Fasilitasi P4M</a></li>
+            
+            <!-- ===== FOOTER YANG UDAH DIBERSIHIN ===== -->
+            <li><a href="program_fasilitasi.php">Program Fasilitasi P4M</a></li>
+            <!-- ======================================== -->
+            
             <li><a href="berita.php">Berita</a></li>
           </ul>
         </div>
@@ -360,8 +366,8 @@ if ($tahun_filter) {
         <div class="col-lg-2 col-md-3 footer-links">
           <h4>Program Fasilitasi P4M</h4>
           <ul>
-            <li><a href="buku_isbn.php">Buku ISBN</a></li>
-            <li><a href="video_digital.php">Video Digital</a></li>
+            <!-- Footer bagian kanan ini juga dibersihin -->
+            <li><a href="program_fasilitasi.php">Program Fasilitasi P4M</a></li>
           </ul>
         </div>
 

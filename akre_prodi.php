@@ -233,13 +233,7 @@ while ($j = mysqli_fetch_assoc($qJur)) {
             </ul>
           </li>
           <li><a href="akreditasi.php" class="active">Akreditasi</a></li>
-          <li class="dropdown">
-            <a href=""><span>Program Fasilitasi P4M</span><i class="bi bi-chevron-down toggle-dropdown"></i></a>
-            <ul>
-                <li><a href="buku_isbn.php">Buku ISBN</a></li>
-                <li><a href="video_digital.php">Video Digital</a></li>
-            </ul>
-          </li>
+          <li><a href="program_fasilitasi.php">Program Fasilitasi P4M</a></li>
           <li><a href="berita.php">Berita</a></li>
         </ul>
         <i class="mobile-nav-toggle d-xl-none bi bi-list"></i>
@@ -556,7 +550,7 @@ while ($j = mysqli_fetch_assoc($qJur)) {
             <li><a href="index.php#features">Aplikasi</a></li>
             <li><a href="https://e-kuesioner.polibatam.ac.id/polibatam">Layanan</a></li>
             <li><a href="akreditasi.php">Akreditasi</a></li>
-            <li><a href="buku_isbn.php">Program Fasilitasi P4M</a></li>
+            <li><a href="program_fasilitasi.php">Program Fasilitasi P4M</a></li>
             <li><a href="berita.php">Berita</a></li>
           </ul>
         </div>

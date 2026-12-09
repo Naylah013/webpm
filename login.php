@@ -3,58 +3,88 @@ include "koneksi.php";
 session_start();
 
 if (isset($_POST['submit'])) {
-    $username = $_POST['username'];
-    $password = $_POST['password'];
+  $username = $_POST['username'];
+  $password = $_POST['password'];
 
-    // =======================================================
-    // AREA AKUN BAYANGAN (TANPA SENTUH DATABASE)
-    // =======================================================
-    if ($username === 'kafka' && $password === '123456') {
-        $_SESSION['id_user'] = 999;
-        $_SESSION['username'] = 'kafka';
-        $_SESSION['login'] = true;
-        $_SESSION['role'] = 'dosen';
 
-        echo "<script>alert('Login sebagai Dosen!'); window.location.href = 'dosen/index.php';</script>";
-        exit;
-    }
+// =======================================================
+// AREA AKUN BAYANGAN (KHUSUS TESTING)
+// TANPA MENAMBAHKAN AKUN KE DATABASE
+// =======================================================
 
-    if ($username === 'bintang' && $password === '123456') {
-        $_SESSION['id_user'] = 888;
-        $_SESSION['username'] = 'bintang';
-        $_SESSION['login'] = true;
-        $_SESSION['role'] = 'reviewer';
+  // AKUN DOSEN
+  if ($username === 'kafka' && $password === '123456') {
+    $_SESSION['id_user'] = 999;
+    $_SESSION['username'] = 'kafka';
+    $_SESSION['login'] = true;
+    $_SESSION['role'] = 'dosen';
 
-        echo "<script>alert('Login sebagai Reviewer!'); window.location.href = 'reviewer/index.php';</script>";
-        exit;
-    }
-    // =======================================================
+    echo "<script>
+            alert('Login sebagai Dosen!');
+            window.location.href = 'dosen/index.php';
+        </script>";
+    exit;
+  }
 
-    // LOGIN KE DATABASE (ADMIN)
-    $stmt = $koneksi->prepare("SELECT id_user, username, password FROM login WHERE username = ?");
-    $stmt->bind_param("s", $username);
-    $stmt->execute();
+  // AKUN REVIEWER 1
+  if ($username === 'bintang' && $password === '123456') {
+    $_SESSION['id_user'] = 888;
+    $_SESSION['username'] = 'bintang';
+    $_SESSION['login'] = true;
+    $_SESSION['role'] = 'reviewer';
 
-    $result = $stmt->get_result();
-    $user = $result->fetch_assoc();
+    echo "<script>
+            alert('Login sebagai Reviewer 1!');
+            window.location.href = 'reviewer/index.php';
+        </script>";
+    exit;
+  }
 
-    if ($user) {
-        if (password_verify($password, $user['password'])) {
-            $_SESSION['id_user'] = $user['id_user'];
-            $_SESSION['username'] = $user['username'];
-            $_SESSION['login'] = true;
-            $_SESSION['role'] = 'admin';
+  // AKUN REVIEWER 2
+  if ($username === 'timora' && $password === '123456') {
+    $_SESSION['id_user'] = 887;
+    $_SESSION['username'] = 'timora';
+    $_SESSION['login'] = true;
+    $_SESSION['role'] = 'reviewer';
 
-            echo "<script>alert('Login sebagai Admin!'); window.location.href = 'admin/dashboard.php';</script>";
-            exit;
-        } else {
-            echo "<script>alert('Password salah!');</script>";
-        }
+    echo "<script>
+            alert('Login sebagai Reviewer 2!');
+            window.location.href = 'reviewer/index.php';
+        </script>";
+    exit;
+  }
+
+  // =======================================================
+  // AKHIR AREA AKUN BAYANGAN
+  // =======================================================
+
+  // =======================================================
+
+  // LOGIN KE DATABASE (ADMIN)
+  $stmt = $koneksi->prepare("SELECT id_user, username, password FROM login WHERE username = ?");
+  $stmt->bind_param("s", $username);
+  $stmt->execute();
+
+  $result = $stmt->get_result();
+  $user = $result->fetch_assoc();
+
+  if ($user) {
+    if (password_verify($password, $user['password'])) {
+      $_SESSION['id_user'] = $user['id_user'];
+      $_SESSION['username'] = $user['username'];
+      $_SESSION['login'] = true;
+      $_SESSION['role'] = 'admin';
+
+      echo "<script>alert('Login sebagai Admin!'); window.location.href = 'admin/dashboard.php';</script>";
+      exit;
     } else {
-        echo "<script>alert('Username tidak ditemukan!');</script>";
+      echo "<script>alert('Password salah!');</script>";
     }
+  } else {
+    echo "<script>alert('Username tidak ditemukan!');</script>";
+  }
 
-    $stmt->close();
+  $stmt->close();
 }
 ?>
 
@@ -95,7 +125,10 @@ if (isset($_POST['submit'])) {
       -webkit-font-smoothing: antialiased;
     }
 
-    h1, h2, h3, .serif {
+    h1,
+    h2,
+    h3,
+    .serif {
       font-family: 'Source Serif 4', Georgia, serif;
       letter-spacing: -0.01em;
     }
@@ -120,7 +153,7 @@ if (isset($_POST['submit'])) {
       border: 1px solid var(--line);
       border-radius: 18px;
       padding: 44px 40px 36px;
-      box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 24px 60px -32px rgba(15,23,42,.35);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 24px 60px -32px rgba(15, 23, 42, .35);
     }
 
     .login-card__head {
@@ -206,7 +239,7 @@ if (isset($_POST['submit'])) {
       box-shadow: 0 0 0 3px rgba(11, 59, 111, .1);
     }
 
-    .input-wrapper .form-control:focus ~ .input-icon,
+    .input-wrapper .form-control:focus~.input-icon,
     .input-wrapper:focus-within .input-icon {
       color: var(--brand);
     }
@@ -271,7 +304,9 @@ if (isset($_POST['submit'])) {
       box-shadow: 0 14px 28px -14px rgba(11, 59, 111, .9);
     }
 
-    .btn-login:active { transform: translateY(0); }
+    .btn-login:active {
+      transform: translateY(0);
+    }
 
     /* ===== FOOT NOTE ===== */
     .login-card__foot {
@@ -290,11 +325,19 @@ if (isset($_POST['submit'])) {
       font-weight: 600;
     }
 
-    .login-card__foot a:hover { text-decoration: underline; }
+    .login-card__foot a:hover {
+      text-decoration: underline;
+    }
 
     @media (max-width: 480px) {
-      .login-card { padding: 32px 24px 28px; border-radius: 14px; }
-      .login-section { padding: 100px 16px 60px; }
+      .login-card {
+        padding: 32px 24px 28px;
+        border-radius: 14px;
+      }
+
+      .login-section {
+        padding: 100px 16px 60px;
+      }
     }
   </style>
 </head>
@@ -306,7 +349,8 @@ if (isset($_POST['submit'])) {
     <div class="header-container container-fluid container-xl position-relative d-flex align-items-center justify-content-between">
 
       <a href="index.php" class="logo d-flex align-items-center me-auto me-xl-0">
-        <img src="assets/img/logo/polibatam.svg" alt="Polibatam"><h1 class="sitename">P4M Polibatam</h1>
+        <img src="assets/img/logo/polibatam.svg" alt="Polibatam">
+        <h1 class="sitename">P4M Polibatam</h1>
       </a>
       <nav id="navmenu" class="navmenu">
         <ul>
@@ -349,7 +393,7 @@ if (isset($_POST['submit'])) {
             <div class="input-wrapper">
               <i class="bi bi-person input-icon"></i>
               <input type="text" class="form-control" name="username" id="username"
-                     placeholder="Masukkan username" required autocomplete="username">
+                placeholder="Masukkan username" required autocomplete="username">
             </div>
           </div>
 
@@ -358,9 +402,9 @@ if (isset($_POST['submit'])) {
             <div class="input-wrapper has-toggle">
               <i class="bi bi-lock input-icon"></i>
               <input type="password" class="form-control" name="password" id="password"
-                     placeholder="Masukkan password" required autocomplete="current-password">
+                placeholder="Masukkan password" required autocomplete="current-password">
               <button type="button" class="toggle-password" id="togglePassword"
-                      aria-label="Tampilkan password" aria-controls="password" aria-pressed="false">
+                aria-label="Tampilkan password" aria-controls="password" aria-pressed="false">
                 <i class="bi bi-eye" id="toggleIcon"></i>
               </button>
             </div>
@@ -451,14 +495,14 @@ if (isset($_POST['submit'])) {
 
   <script>
     // Show / Hide password
-    (function () {
+    (function() {
       const toggleBtn = document.getElementById('togglePassword');
       const toggleIcon = document.getElementById('toggleIcon');
       const passwordInput = document.getElementById('password');
 
       if (!toggleBtn || !passwordInput) return;
 
-      toggleBtn.addEventListener('click', function () {
+      toggleBtn.addEventListener('click', function() {
         const isPassword = passwordInput.type === 'password';
         passwordInput.type = isPassword ? 'text' : 'password';
 

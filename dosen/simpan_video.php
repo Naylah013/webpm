@@ -1,0 +1,160 @@
+<?php
+session_start();
+require_once __DIR__ . '/../koneksi.php';
+
+function kembaliDenganError($pesan) {
+    header('Location: video-digital.php?status=error&pesan=' . urlencode($pesan));
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    header('Location: video-digital.php');
+    exit;
+}
+
+// Proteksi CSRF
+$token = $_POST['csrf_token'] ?? '';
+if (
+    empty($_SESSION['csrf_video_digital']) ||
+    !is_string($token) ||
+    !hash_equals($_SESSION['csrf_video_digital'], $token)
+) {
+    kembaliDenganError('Sesi formulir tidak valid. Silakan muat ulang halaman.');
+}
+
+function decodeJsonPost($key) {
+    $raw = $_POST[$key] ?? '';
+    if (!is_string($raw) || $raw === '') {
+        return null;
+    }
+    $decoded = json_decode($raw, true);
+    return (json_last_error() === JSON_ERROR_NONE && is_array($decoded))
+        ? $decoded
+        : null;
+}
+
+$lampiranC = decodeJsonPost('lampiran_c_json');
+$proposalD = decodeJsonPost('proposal_d_json');
+$anggota = decodeJsonPost('anggota_json');
+$produk = decodeJsonPost('produk_json');
+$tte = decodeJsonPost('tte_json');
+
+if ($lampiranC === null || $proposalD === null || $anggota === null || $produk === null) {
+    kembaliDenganError('Data formulir tidak terbaca. Periksa kembali lalu kirim ulang.');
+}
+
+$nama = trim((string)($proposalD['d_nama'] ?? ''));
+$nidn = trim((string)($proposalD['d_nidn'] ?? ''));
+$matkul = trim((string)($proposalD['d_matkul'] ?? ''));
+
+if ($nama === '' || $nidn === '' || $matkul === '') {
+    kembaliDenganError('Nama, NIDN/NIDK/NIP/NIK, dan mata kuliah wajib diisi.');
+}
+
+function validasiPdf($key, $label) {
+    if (!isset($_FILES[$key]) || !is_array($_FILES[$key])) {
+        kembaliDenganError("File {$label} wajib diunggah.");
+    }
+
+    $file = $_FILES[$key];
+
+    if ($file['error'] !== UPLOAD_ERR_OK) {
+        kembaliDenganError("Terjadi kesalahan saat mengunggah {$label}.");
+    }
+
+    if (!is_uploaded_file($file['tmp_name'])) {
+        kembaliDenganError("Unggahan {$label} tidak valid.");
+    }
+
+    $maxSize = 10 * 1024 * 1024;
+    if ($file['size'] <= 0 || $file['size'] > $maxSize) {
+        kembaliDenganError("Ukuran {$label} harus lebih dari 0 dan maksimal 10 MB.");
+    }
+
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $mime = $finfo->file($file['tmp_name']);
+    if ($mime !== 'application/pdf') {
+        kembaliDenganError("{$label} harus berupa file PDF.");
+    }
+
+    return $file;
+}
+
+$fileC = validasiPdf('pdf_bagian_c', 'Surat Pernyataan (Lampiran C)');
+$fileD = validasiPdf('pdf_bagian_d', 'Proposal (Lampiran D)');
+
+$uploadDir = __DIR__ . '/uploads/pengajuan_video_digital/';
+if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true)) {
+    kembaliDenganError('Folder penyimpanan berkas tidak dapat dibuat.');
+}
+
+$namaC = 'lampiran_c_' . bin2hex(random_bytes(12)) . '.pdf';
+$namaD = 'lampiran_d_' . bin2hex(random_bytes(12)) . '.pdf';
+
+$tujuanC = $uploadDir . $namaC;
+$tujuanD = $uploadDir . $namaD;
+
+if (!move_uploaded_file($fileC['tmp_name'], $tujuanC)) {
+    kembaliDenganError('Gagal menyimpan PDF Lampiran C.');
+}
+
+if (!move_uploaded_file($fileD['tmp_name'], $tujuanD)) {
+    @unlink($tujuanC);
+    kembaliDenganError('Gagal menyimpan PDF Lampiran D.');
+}
+
+$pathC = 'uploads/pengajuan_video_digital/' . $namaC;
+$pathD = 'uploads/pengajuan_video_digital/' . $namaD;
+
+$lampiranCJson = json_encode($lampiranC, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$proposalDJson = json_encode($proposalD, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$anggotaJson = json_encode($anggota, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$produkJson = json_encode($produk, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$tteJson = $tte !== null
+    ? json_encode($tte, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+    : null;
+
+$sql = "INSERT INTO pengajuan_video_digital
+    (nama_pengusul, nidn_pengusul, mata_kuliah,
+     lampiran_c_json, proposal_d_json, anggota_json, produk_json, tte_json,
+     file_lampiran_c, file_lampiran_d, status_pengajuan, tanggal_pengajuan)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'menunggu_verifikasi', NOW())";
+
+$stmt = mysqli_prepare($koneksi, $sql);
+
+if (!$stmt) {
+    @unlink($tujuanC);
+    @unlink($tujuanD);
+    error_log('Prepare pengajuan_video_digital gagal: ' . mysqli_error($koneksi));
+    kembaliDenganError('Pengajuan belum dapat disimpan. Silakan coba lagi.');
+}
+
+mysqli_stmt_bind_param(
+    $stmt,
+    'ssssssssss',
+    $nama,
+    $nidn,
+    $matkul,
+    $lampiranCJson,
+    $proposalDJson,
+    $anggotaJson,
+    $produkJson,
+    $tteJson,
+    $pathC,
+    $pathD
+);
+
+if (!mysqli_stmt_execute($stmt)) {
+    error_log('Insert pengajuan_video_digital gagal: ' . mysqli_stmt_error($stmt));
+    mysqli_stmt_close($stmt);
+    @unlink($tujuanC);
+    @unlink($tujuanD);
+    kembaliDenganError('Pengajuan gagal disimpan ke database. Silakan coba lagi.');
+}
+
+mysqli_stmt_close($stmt);
+unset($_SESSION['csrf_video_digital']);
+
+header('Location: video-digital.php?status=success');
+exit;
+?>

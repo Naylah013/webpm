@@ -7,8 +7,8 @@
  * - Hanya menampilkan pengajuan dengan verifikasi terbaru berstatus "diterima".
  * - Form penilaian menggunakan kriteria dan bobot dari file awal.
  * - Hasil penilaian disimpan ke tabel penilaian_buku dan detail_penilaian_buku.
- * - Setelah Reviewer 1 mengirim penilaian, status menjadi 'dikirim' (status yang sudah digunakan oleh tabel).
- * - Pengujian menggunakan satu reviewer; tidak menunggu Reviewer 2.
+ * - Setiap reviewer hanya melihat pengajuan yang ditugaskan kepadanya.
+ * - Setiap penilaian disimpan terpisah berdasarkan id_reviewer.
  */
 
 if (session_status() === PHP_SESSION_NONE) {
@@ -16,6 +16,16 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 
 require_once __DIR__ . '/../koneksi.php';
+
+/* =========================================================
+   AUTENTIKASI REVIEWER
+   id_reviewer diambil dari session yang diisi oleh login.php.
+   ========================================================= */
+$idReviewer = (int)($_SESSION['id_reviewer'] ?? 0);
+if (empty($_SESSION['login']) || ($_SESSION['role'] ?? '') !== 'reviewer' || $idReviewer <= 0) {
+    header('Location: ../login.php');
+    exit;
+}
 
 if (!isset($koneksi) || !($koneksi instanceof mysqli)) {
     die('Koneksi database tidak tersedia. Periksa file ../koneksi.php dan variabel $koneksi.');
@@ -46,8 +56,8 @@ $kriteria_buku = [
             ['id' => 'n1', 'label' => 'Sampul buku (Judul dan Pengarang)', 'bobot' => 1],
             ['id' => 'n2', 'label' => 'Prakata', 'bobot' => 1],
             ['id' => 'n3', 'label' => 'Daftar Isi', 'bobot' => 1],
-            ['id' => 'n4', 'label' => 'Daftar Gambar (jika ada)', 'bobot' => 1],
-            ['id' => 'n5', 'label' => 'Daftar Tabel (jika ada)', 'bobot' => 1],
+            ['id' => 'n4', 'label' => 'Daftar Gambar (jika ada)', 'bobot' => 1, 'optional' => true],
+            ['id' => 'n5', 'label' => 'Daftar Tabel (jika ada)', 'bobot' => 1, 'optional' => true],
         ],
     ],
     'isi_buku' => [
@@ -69,9 +79,9 @@ $kriteria_buku = [
         'label' => 'BAGIAN PELENGKAP',
         'items' => [
             ['id' => 'pl1', 'label' => 'Daftar Pustaka (minimal 10 referensi khusus bahan ajar)', 'bobot' => 5],
-            ['id' => 'pl2', 'label' => 'Glosarium (jika ada)', 'bobot' => 1],
-            ['id' => 'pl3', 'label' => 'Indeks (jika ada)', 'bobot' => 1],
-            ['id' => 'pl4', 'label' => 'Lampiran (jika ada)', 'bobot' => 1],
+            ['id' => 'pl2', 'label' => 'Glosarium (jika ada)', 'bobot' => 1, 'optional' => true],
+            ['id' => 'pl3', 'label' => 'Indeks (jika ada)', 'bobot' => 1, 'optional' => true],
+            ['id' => 'pl4', 'label' => 'Lampiran (jika ada)', 'bobot' => 1, 'optional' => true],
             ['id' => 'pl5', 'label' => 'Biodata narasi + foto penulis (wajib)', 'bobot' => 1],
             ['id' => 'pl6', 'label' => 'Sinopsis (wajib, maksimal 120 kata)', 'bobot' => 1],
         ],
@@ -140,6 +150,10 @@ $sqlDaftar = "
         v.catatan_admin,
         v.tanggal_verifikasi
     FROM pengajuan_buku_isbn AS p
+    INNER JOIN penugasan_reviewer_buku AS pr
+        ON pr.id_pengajuan = p.id_pengajuan
+       AND pr.id_reviewer = ?
+       AND pr.status_penugasan <> 'Dibatalkan'
     INNER JOIN (
         SELECT id_pengajuan, MAX(id_verifikasi) AS id_verifikasi_terbaru
         FROM verifikasi_buku_isbn
@@ -152,11 +166,15 @@ $sqlDaftar = "
     ORDER BY p.tanggal_pengajuan DESC, p.id_pengajuan DESC
 ";
 
-$resultDaftar = $koneksi->query($sqlDaftar);
-
-if (!$resultDaftar) {
-    die('Gagal mengambil data pengajuan buku: ' . e($koneksi->error));
+$stmtDaftar = $koneksi->prepare($sqlDaftar);
+if (!$stmtDaftar) {
+    die('Gagal menyiapkan daftar pengajuan buku: ' . e($koneksi->error));
 }
+$stmtDaftar->bind_param('i', $idReviewer);
+if (!$stmtDaftar->execute()) {
+    die('Gagal mengambil data pengajuan buku: ' . e($stmtDaftar->error));
+}
+$resultDaftar = $stmtDaftar->get_result();
 
 $daftar_karya = [];
 while ($row = $resultDaftar->fetch_assoc()) {
@@ -174,46 +192,34 @@ while ($row = $resultDaftar->fetch_assoc()) {
     ];
 }
 $resultDaftar->free();
+$stmtDaftar->close();
 
 /* =========================================================
-   AMBIL HASIL PENILAIAN PERMANEN DARI MYSQL
-   Tahap reviewer sementara menggunakan tahap_reviewer = 1.
-   Login/identitas reviewer akan dihubungkan pada tahap berikutnya.
+   AMBIL HASIL PENILAIAN MILIK REVIEWER YANG SEDANG LOGIN
+   tahap_reviewer tetap bernilai 1 sebagai tahap, bukan identitas.
    ========================================================= */
 $TAHAP_REVIEWER = 1;
-
-/*
- * Gunakan status 'dikirim' yang sudah dipakai oleh skema sebelumnya.
- * Jangan mengubahnya menjadi 'dikirim_ke_admin' karena nilai itu
- * tidak dikenali oleh ENUM/tipe kolom status_penilaian saat ini.
- */
-
 $penilaianDb = [];
 
 $sqlHasil = "
-    SELECT
-        id_penilaian,
-        id_pengajuan,
-        jenis_isi,
-        nilai_reviewer,
-        catatan_reviewer,
-        keputusan,
-        status_penilaian,
-        tanggal_penilaian
+    SELECT id_penilaian, id_pengajuan, jenis_isi, nilai_reviewer,
+           catatan_reviewer, keputusan, status_penilaian, tanggal_penilaian
     FROM penilaian_buku
-    WHERE tahap_reviewer = ?
+    WHERE tahap_reviewer = ? AND id_reviewer = ?
+    ORDER BY id_penilaian DESC
 ";
 $stmtHasil = $koneksi->prepare($sqlHasil);
 if (!$stmtHasil) {
-    die('Gagal menyiapkan query penilaian. Pastikan tabel penilaian_buku sudah dibuat. Detail: ' . e($koneksi->error));
+    die('Gagal menyiapkan query penilaian: ' . e($koneksi->error));
 }
-$stmtHasil->bind_param('i', $TAHAP_REVIEWER);
+$stmtHasil->bind_param('ii', $TAHAP_REVIEWER, $idReviewer);
 if (!$stmtHasil->execute()) {
     die('Gagal mengambil hasil penilaian: ' . e($stmtHasil->error));
 }
 $resultHasil = $stmtHasil->get_result();
 while ($row = $resultHasil->fetch_assoc()) {
     $idPengajuan = (int)$row['id_pengajuan'];
+    if (isset($penilaianDb[$idPengajuan])) continue;
     $penilaianDb[$idPengajuan] = [
         'id_penilaian' => (int)$row['id_penilaian'],
         'jenis' => 'buku',
@@ -222,7 +228,7 @@ while ($row = $resultHasil->fetch_assoc()) {
         'nilai1' => (float)$row['nilai_reviewer'],
         'nilai2' => null,
         'rata' => null,
-        'status_kelulusan' => 'DIKIRIM KE ADMIN P4M',
+        'status_kelulusan' => 'TERKIRIM',
         'catatan' => $row['catatan_reviewer'],
         'keputusan' => $row['keputusan'],
         'waktu' => $row['tanggal_penilaian'],
@@ -231,19 +237,17 @@ while ($row = $resultHasil->fetch_assoc()) {
 }
 $stmtHasil->close();
 
-/* Ambil rincian kriteria yang tersimpan di tabel detail_penilaian_buku. */
 $sqlDetail = "
     SELECT p.id_pengajuan, d.kode_kriteria, d.hasil_penilaian
-    FROM penilaian_buku AS p
-    INNER JOIN detail_penilaian_buku AS d
-        ON d.id_penilaian = p.id_penilaian
-    WHERE p.tahap_reviewer = ?
+    FROM penilaian_buku p
+    INNER JOIN detail_penilaian_buku d ON d.id_penilaian = p.id_penilaian
+    WHERE p.tahap_reviewer = ? AND p.id_reviewer = ?
 ";
 $stmtDetail = $koneksi->prepare($sqlDetail);
 if (!$stmtDetail) {
-    die('Gagal menyiapkan query detail penilaian. Pastikan tabel detail_penilaian_buku sudah dibuat. Detail: ' . e($koneksi->error));
+    die('Gagal menyiapkan query detail: ' . e($koneksi->error));
 }
-$stmtDetail->bind_param('i', $TAHAP_REVIEWER);
+$stmtDetail->bind_param('ii', $TAHAP_REVIEWER, $idReviewer);
 if (!$stmtDetail->execute()) {
     die('Gagal mengambil detail penilaian: ' . e($stmtDetail->error));
 }
@@ -294,12 +298,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_penilaian'])) 
             foreach ($group['items'] as $item) {
                 $field = 'buku_' . $item['id'];
                 $status = $_POST[$field] ?? '';
-                if (!in_array($status, ['Memenuhi', 'Tidak Memenuhi'], true)) {
-                    $errors[] = "Kriteria '{$item['label']}' wajib dipilih.";
-                    continue;
+
+                // Kriteria bertanda "(jika ada)" boleh tidak diterapkan.
+                // Jika reviewer membiarkan kosong, simpan sebagai Tidak Berlaku.
+                if (!in_array($status, ['Memenuhi', 'Tidak Memenuhi', 'Tidak Berlaku'], true)) {
+                    if (!empty($item['optional'])) {
+                        $status = 'Tidak Berlaku';
+                    } else {
+                        $errors[] = "Kriteria '{$item['label']}' wajib dipilih.";
+                        continue;
+                    }
                 }
 
-                $skor = $status === 'Memenuhi' ? (int)$item['bobot'] : 0;
+                // Kriteria yang memang tidak berlaku tidak mengurangi nilai.
+                $skor = in_array($status, ['Memenuhi', 'Tidak Berlaku'], true)
+                    ? (int)$item['bobot']
+                    : 0;
                 $skorDetail[$item['id']] = $status;
                 $nilaiReviewer += $skor;
                 $detailUntukSimpan[] = [
@@ -317,54 +331,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_penilaian'])) 
         try {
             $koneksi->begin_transaction();
 
-            /* UNIQUE(id_pengajuan, tahap_reviewer) mencegah duplikasi penilaian tahap yang sama. */
-            $sqlSimpan = "
-                INSERT INTO penilaian_buku
-                    (id_pengajuan, tahap_reviewer, jenis_isi, nilai_reviewer,
-                     catatan_reviewer, keputusan, status_penilaian, tanggal_penilaian)
-                VALUES (?, ?, ?, ?, ?, ?, 'dikirim', NOW())
-                ON DUPLICATE KEY UPDATE
-                    jenis_isi = VALUES(jenis_isi),
-                    nilai_reviewer = VALUES(nilai_reviewer),
-                    catatan_reviewer = VALUES(catatan_reviewer),
-                    keputusan = VALUES(keputusan),
-                    status_penilaian = 'dikirim',
-                    tanggal_penilaian = NOW()
-            ";
-            $stmtSimpan = $koneksi->prepare($sqlSimpan);
-            if (!$stmtSimpan) {
-                throw new Exception('Gagal menyiapkan penyimpanan penilaian: ' . $koneksi->error);
-            }
-            $stmtSimpan->bind_param(
-                'iisdss',
-                $id,
-                $TAHAP_REVIEWER,
-                $jenisIsi,
-                $nilaiReviewer,
-                $catatan,
-                $keputusan
+            /* Cari penilaian milik reviewer ini saja. Reviewer lain tidak tersentuh. */
+            $stmtCari = $koneksi->prepare(
+                "SELECT id_penilaian FROM penilaian_buku
+                 WHERE id_pengajuan = ? AND id_reviewer = ?
+                   AND tahap_reviewer = ? AND jenis_isi = ? LIMIT 1"
             );
-            if (!$stmtSimpan->execute()) {
-                throw new Exception('Gagal menyimpan penilaian: ' . $stmtSimpan->error);
-            }
-            $stmtSimpan->close();
+            if (!$stmtCari) throw new Exception('Gagal memeriksa penilaian sebelumnya: ' . $koneksi->error);
+            $stmtCari->bind_param('iiis', $id, $idReviewer, $TAHAP_REVIEWER, $jenisIsi);
+            if (!$stmtCari->execute()) throw new Exception('Gagal memeriksa penilaian sebelumnya: ' . $stmtCari->error);
+            $existing = $stmtCari->get_result()->fetch_assoc();
+            $stmtCari->close();
 
-            $stmtId = $koneksi->prepare(
-                'SELECT id_penilaian FROM penilaian_buku WHERE id_pengajuan = ? AND tahap_reviewer = ? LIMIT 1'
-            );
-            if (!$stmtId) {
-                throw new Exception('Gagal mengambil ID penilaian: ' . $koneksi->error);
+            if ($existing) {
+                $idPenilaian = (int)$existing['id_penilaian'];
+                $stmtSimpan = $koneksi->prepare(
+                    "UPDATE penilaian_buku SET nilai_reviewer = ?, catatan_reviewer = ?,
+                     keputusan = ?, status_penilaian = 'dikirim', tanggal_penilaian = NOW()
+                     WHERE id_penilaian = ? AND id_reviewer = ?"
+                );
+                if (!$stmtSimpan) throw new Exception('Gagal menyiapkan pembaruan penilaian: ' . $koneksi->error);
+                $stmtSimpan->bind_param('dssii', $nilaiReviewer, $catatan, $keputusan, $idPenilaian, $idReviewer);
+            } else {
+                $stmtSimpan = $koneksi->prepare(
+                    "INSERT INTO penilaian_buku
+                     (id_pengajuan, id_reviewer, tahap_reviewer, jenis_isi, nilai_reviewer,
+                      catatan_reviewer, keputusan, status_penilaian, tanggal_penilaian)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, 'dikirim', NOW())"
+                );
+                if (!$stmtSimpan) throw new Exception('Gagal menyiapkan penyimpanan penilaian: ' . $koneksi->error);
+                $stmtSimpan->bind_param('iiisdss', $id, $idReviewer, $TAHAP_REVIEWER, $jenisIsi,
+                    $nilaiReviewer, $catatan, $keputusan);
             }
-            $stmtId->bind_param('ii', $id, $TAHAP_REVIEWER);
-            if (!$stmtId->execute()) {
-                throw new Exception('Gagal mengambil ID penilaian: ' . $stmtId->error);
-            }
-            $rowId = $stmtId->get_result()->fetch_assoc();
-            $stmtId->close();
-            if (!$rowId) {
-                throw new Exception('ID penilaian tidak ditemukan setelah penyimpanan.');
-            }
-            $idPenilaian = (int)$rowId['id_penilaian'];
+            if (!$stmtSimpan->execute()) throw new Exception('Gagal menyimpan penilaian: ' . $stmtSimpan->error);
+            if (!$existing) $idPenilaian = (int)$koneksi->insert_id;
+            $stmtSimpan->close();
 
             /* Ganti rincian lama agar hasil edit tidak menggandakan detail kriteria. */
             $stmtHapus = $koneksi->prepare('DELETE FROM detail_penilaian_buku WHERE id_penilaian = ?');
@@ -407,6 +408,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_penilaian'])) 
                 }
             }
             $stmtDetailSimpan->close();
+
+            /* Penugasan ini selesai untuk reviewer yang sedang login. */
+            $stmtTugas = $koneksi->prepare(
+                "UPDATE penugasan_reviewer_buku SET status_penugasan = 'Selesai'
+                 WHERE id_pengajuan = ? AND id_reviewer = ? AND status_penugasan <> 'Dibatalkan'"
+            );
+            if (!$stmtTugas) throw new Exception('Gagal memperbarui status penugasan: ' . $koneksi->error);
+            $stmtTugas->bind_param('ii', $id, $idReviewer);
+            if (!$stmtTugas->execute()) throw new Exception('Gagal memperbarui status penugasan: ' . $stmtTugas->error);
+            $stmtTugas->close();
 
             $koneksi->commit();
             header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . '?id=' . $id . '&sukses=1');
@@ -572,7 +583,10 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
     <?php include __DIR__ . '/sidebar.php'; ?>
 
     <div class="main-content">
-        <?php include __DIR__ . '/header.php'; ?>
+        <!-- PERBAIKAN: Membungkus header agar sejajar di kanan -->
+        <div class="main-header w-100 d-flex justify-content-end align-items-center px-4 border-bottom bg-white" style="height: 68px; margin-bottom: 24px;">
+            <?php include __DIR__ . '/header.php'; ?>
+        </div>
 
         <div class="content-area">
 
@@ -750,12 +764,12 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
                         <div class="hasil-card">
                             <h6><i class="bi bi-check-circle-fill"></i> Penilaian diproses pada <?= e($hasilAktif['waktu']) ?></h6>
                             <div class="hasil-grid">
-                                <div class="hasil-item"><div class="val"><?= e($hasilAktif['nilai1']) ?></div><div class="lbl">Nilai Reviewer 1</div></div>
-                                <div class="hasil-item"><div class="val">-</div><div class="lbl">Reviewer 2 (belum digunakan)</div></div>
-                                <div class="hasil-item"><div class="val">-</div><div class="lbl">Rata-rata (1 reviewer)</div></div>
+                                <div class="hasil-item"><div class="val"><?= e($hasilAktif['nilai1']) ?></div><div class="lbl">Nilai Anda</div></div>
+                                <div class="hasil-item"><div class="val">-</div><div class="lbl">Reviewer lain</div></div>
+                                <div class="hasil-item"><div class="val">-</div><div class="lbl">Nilai Anda</div></div>
                                 <div class="hasil-item"><div class="val" style="font-size:.85rem;"><?= e($hasilAktif['status_kelulusan']) ?></div><div class="lbl">Status Pengiriman</div></div>
                             </div>
-                            <small class="d-block mt-3 text-muted">Pengujian saat ini menggunakan satu reviewer. Hasil penilaian sudah diteruskan ke Admin P4M untuk proses berikutnya.</small>
+                            <small class="d-block mt-3 text-muted">Penilaian ini merupakan hasil milik akun reviewer yang sedang login.</small>
                         </div>
 
                         <div class="form-section">
@@ -789,7 +803,7 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
                                         <tr class="bg-group"><td colspan="4"><?= e($group['label']) ?></td></tr>
                                         <?php foreach ($group['items'] as $item):
                                             $statusItem = $hasilAktif['skor_detail'][$item['id']] ?? '-';
-                                            $nilaiItem = $statusItem === 'Memenuhi' ? (int)$item['bobot'] : 0;
+                                            $nilaiItem = in_array($statusItem, ['Memenuhi', 'Tidak Berlaku'], true) ? (int)$item['bobot'] : 0;
                                         ?>
                                             <tr>
                                                 <td><?= e($item['label']) ?></td>
@@ -842,7 +856,7 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
                                             <tr>
                                                 <th style="text-align:left;">Kategori Kelengkapan Naskah</th>
                                                 <th>Bobot</th>
-                                                <th colspan="2">Pilihan Reviewer</th>
+                                                <th colspan="3">Pilihan Reviewer</th>
                                                 <th>Nilai</th>
                                             </tr>
                                         </thead>
@@ -858,10 +872,12 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
                                                 </td>
                                             </tr>
                                             <?php foreach ($group['items'] as $item): ?>
-                                                <tr class="<?= $isPilihan ? 'category-row' : '' ?>" <?= $isPilihan ? 'data-category="' . e($groupKey) . '"' : '' ?>>
+                                                <tr class="<?= $isPilihan ? 'category-row' : '' ?>"
+                                                    <?= $isPilihan ? 'data-category="' . e($groupKey) . '"' : '' ?>
+                                                    data-optional="<?= !empty($item['optional']) ? '1' : '0' ?>">
                                                     <td><?= e($item['label']) ?></td>
                                                     <td class="bobot"><?= (int)$item['bobot'] ?></td>
-                                                    <td class="pilihan" colspan="2">
+                                                    <td class="pilihan" colspan="3">
                                                         <div class="radio-group">
                                                             <label>
                                                                 <input type="radio" name="buku_<?= e($item['id']) ?>" value="Memenuhi"
@@ -873,10 +889,17 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
                                                                     <?= ($_POST['buku_' . $item['id']] ?? '') === 'Tidak Memenuhi' ? 'checked' : '' ?>>
                                                                 Tidak Memenuhi
                                                             </label>
+                                                            <?php if (!empty($item['optional'])): ?>
+                                                                <label>
+                                                                    <input type="radio" name="buku_<?= e($item['id']) ?>" value="Tidak Berlaku"
+                                                                        <?= ($_POST['buku_' . $item['id']] ?? '') === 'Tidak Berlaku' ? 'checked' : '' ?>>
+                                                                    Tidak Berlaku
+                                                                </label>
+                                                            <?php endif; ?>
                                                         </div>
                                                     </td>
                                                     <td class="nilai">
-                                                        <?= ($_POST['buku_' . $item['id']] ?? '') === 'Memenuhi' ? (int)$item['bobot'] : 0 ?>
+                                                        <?= in_array(($_POST['buku_' . $item['id']] ?? ''), ['Memenuhi', 'Tidak Berlaku'], true) ? (int)$item['bobot'] : 0 ?>
                                                     </td>
                                                 </tr>
                                             <?php endforeach; ?>
@@ -892,7 +915,7 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
 
                                 <small class="text-muted d-block mt-2">
                                     <i class="bi bi-info-circle"></i>
-                                    Nilai dihitung otomatis berdasarkan bobot kriteria yang dipenuhi. Bagian isi buku hanya menghitung kategori yang dipilih.
+                                    Nilai dihitung otomatis berdasarkan bobot kriteria. Untuk kriteria bertanda "(jika ada)", pilih "Tidak Berlaku" atau biarkan kosong jika memang tidak tersedia pada naskah. Bagian isi buku hanya menghitung kategori yang dipilih.
                                 </small>
                                 <div class="alert alert-light border mt-3 mb-0 small">
                                     <strong>Informasi instrumen:</strong> Total bobot penilaian maksimal adalah 100. Kategori Bahan Ajar dan Pedoman/Panduan tidak dijumlahkan bersamaan.
@@ -957,7 +980,7 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
                 const selected = row.querySelector('input[type="radio"]:checked');
                 const bobot = parseInt(row.cells[1]?.innerText, 10) || 0;
                 const nilaiCell = row.cells[row.cells.length - 1];
-                const nilai = selected && selected.value === 'Memenuhi' ? bobot : 0;
+                const nilai = !selected && row.dataset.optional === '1' ? bobot : (selected && ['Memenuhi', 'Tidak Berlaku'].includes(selected.value) ? bobot : 0);
 
                 if (nilaiCell) nilaiCell.innerText = nilai;
                 total += nilai;

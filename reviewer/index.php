@@ -1,113 +1,60 @@
-
 <?php
 session_start();
-
-// ==========================================
-// VALIDASI SESSION REVIEWER
-// ==========================================
+require_once "../koneksi.php";
+/** @var mysqli $koneksi */
+/* =========================================================
+   AUTENTIKASI REVIEWER
+========================================================= */
 
 if (
-    !isset($_SESSION['username']) ||
-    !isset($_SESSION['role']) ||
-    $_SESSION['role'] !== 'reviewer'
+    empty($_SESSION['login']) ||
+    empty($_SESSION['id_user']) ||
+    ($_SESSION['role'] ?? '') !== 'reviewer'
 ) {
     header("Location: ../login.php");
     exit;
 }
 
-// ==========================================
-// DATA TUGAS REVIEWER (DEMO SESSION)
-// ==========================================
+$id_user = (int) $_SESSION['id_user'];
 
-// Data ini sementara masih dummy.
-// Nantinya sumber data dihubungkan dengan data yang diteruskan Admin.
+/* =========================================================
+   AMBIL DATA REVIEWER
+========================================================= */
 
-if (!isset($_SESSION['reviewer_tugas'])) {
-    $_SESSION['reviewer_tugas'] = [
-        [
-            'id'       => 1,
-            'jenis'    => 'video',
-            'judul'    => 'Video Edukasi Polibatam',
-            'pengusul' => 'Kafka',
-            'jurusan'  => 'Teknik Informatika',
-            'tanggal'  => '2026-11-18',
-            'status'   => 'dikirim_ke_reviewer',
-        ],
-        [
-            'id'       => 2,
-            'jenis'    => 'buku',
-            'judul'    => 'Buku Ajar Pemrograman Web',
-            'pengusul' => 'Kafka',
-            'jurusan'  => 'Teknik Informatika',
-            'tanggal'  => '2026-11-17',
-            'status'   => 'dikirim_ke_reviewer',
-        ],
-        [
-            'id'       => 3,
-            'jenis'    => 'video',
-            'judul'    => 'Tutorial Laboratorium',
-            'pengusul' => 'Budi',
-            'jurusan'  => 'Teknik Mesin',
-            'tanggal'  => '2026-11-16',
-            'status'   => 'dikirim_ke_reviewer',
-        ],
-    ];
+$stmt = $koneksi->prepare("
+    SELECT id_reviewer, nama, jurusan
+    FROM reviewer
+    WHERE id_user = ?
+      AND status = 'Aktif'
+    LIMIT 1
+");
+
+$stmt->bind_param("i", $id_user);
+$stmt->execute();
+
+$reviewer = $stmt->get_result()->fetch_assoc();
+$stmt->close();
+
+if (!$reviewer) {
+    die("Data reviewer tidak ditemukan atau akun tidak aktif.");
 }
 
-$tugas = $_SESSION['reviewer_tugas'];
+$id_reviewer = (int) $reviewer['id_reviewer'];
 
-// ==========================================
-// STATISTIK TUGAS
-// ==========================================
+/* =========================================================
+   HELPER
+========================================================= */
 
-// Tugas yang sudah diteruskan Admin dan belum dinilai.
-$tugasMenunggu = array_filter($tugas, function ($t) {
-    return $t['status'] === 'dikirim_ke_reviewer';
-});
-
-// Tugas yang sudah selesai dinilai.
-$tugasSelesai = array_filter($tugas, function ($t) {
-    return in_array($t['status'], [
-        'diterima_reviewer',
-        'perlu_revisi_reviewer'
-    ], true);
-});
-
-$totalMenunggu = count($tugasMenunggu);
-$totalSelesai  = count($tugasSelesai);
-
-// Hanya tugas yang menunggu penilaian ditampilkan di tabel utama.
-$tugasMenunggu = array_values($tugasMenunggu);
-
-// ==========================================
-// FILTER JURUSAN
-// ==========================================
-
-$jurusanList = array_values(array_unique(
-    array_column($tugasMenunggu, 'jurusan')
-));
-
-sort($jurusanList);
-
-// ==========================================
-// HELPER FORMAT TANGGAL INDONESIA
-// ==========================================
+function e($value): string
+{
+    return htmlspecialchars((string)($value ?? ''), ENT_QUOTES, 'UTF-8');
+}
 
 function tglIndo(string $iso): string
 {
     $bulan = [
-        1 => 'Jan',
-        'Feb',
-        'Mar',
-        'Apr',
-        'Mei',
-        'Jun',
-        'Jul',
-        'Agu',
-        'Sep',
-        'Okt',
-        'Nov',
-        'Des'
+        1 => 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+        'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'
     ];
 
     $ts = strtotime($iso);
@@ -120,6 +67,173 @@ function tglIndo(string $iso): string
         $bulan[(int)date('n', $ts)] . ' ' .
         date('Y', $ts);
 }
+
+/* =========================================================
+   DATA TUGAS
+========================================================= */
+
+$tugas = [];
+
+/* =========================================================
+   TUGAS BUKU ISBN
+========================================================= */
+
+$sqlBuku = "
+    SELECT
+        p.id_pengajuan,
+        p.judul_naskah,
+        p.nama_pengusul,
+        p.jurusan_pengusul,
+        COALESCE(
+            NULLIF(v.jurusan_reviewer, ''),
+            p.jurusan_pengusul
+        ) AS jurusan_tugas,
+        p.tanggal_pengajuan,
+        COALESCE(pb.jumlah_selesai, 0) AS jumlah_selesai
+
+    FROM verifikasi_buku_isbn v
+
+    INNER JOIN pengajuan_buku_isbn p
+        ON p.id_pengajuan = v.id_pengajuan
+
+    LEFT JOIN (
+        SELECT
+            id_pengajuan,
+            COUNT(DISTINCT jenis_isi) AS jumlah_selesai
+        FROM penilaian_buku
+        WHERE tahap_reviewer = 1
+          AND keputusan IS NOT NULL
+          AND status_penilaian IN ('dikirim', 'selesai')
+        GROUP BY id_pengajuan
+    ) pb
+        ON pb.id_pengajuan = p.id_pengajuan
+
+    WHERE v.id_reviewer = ?
+      AND v.status_verifikasi = 'diterima'
+
+    ORDER BY p.tanggal_pengajuan DESC
+";
+
+$stmtBuku = $koneksi->prepare($sqlBuku);
+
+if (!$stmtBuku) {
+    die("Query tugas buku gagal: " . e($koneksi->error));
+}
+
+$stmtBuku->bind_param("i", $id_reviewer);
+$stmtBuku->execute();
+
+$resultBuku = $stmtBuku->get_result();
+
+while ($row = $resultBuku->fetch_assoc()) {
+
+    $selesai = (int)$row['jumlah_selesai'] >= 2;
+
+    $tugas[] = [
+        'id'       => (int)$row['id_pengajuan'],
+        'jenis'    => 'buku',
+        'judul'    => $row['judul_naskah'],
+        'pengusul' => $row['nama_pengusul'],
+        'jurusan'  => $row['jurusan_tugas'] ?: '-',
+        'tanggal'  => $row['tanggal_pengajuan'],
+        'status'   => $selesai ? 'selesai' : 'menunggu'
+    ];
+}
+
+$stmtBuku->close();
+
+/* =========================================================
+   TUGAS VIDEO DIGITAL
+========================================================= */
+
+$sqlVideo = "
+    SELECT
+        p.id_pengajuan,
+        p.mata_kuliah,
+        p.nama_pengusul,
+        p.jurusan_pengusul,
+        p.tanggal_pengajuan,
+        CASE
+            WHEN pv.keputusan IS NOT NULL
+             AND pv.keputusan <> ''
+            THEN 1
+            ELSE 0
+        END AS sudah_selesai
+
+    FROM verifikasi_video_digital v
+
+    INNER JOIN pengajuan_video_digital p
+        ON p.id_pengajuan = v.id_pengajuan
+
+    LEFT JOIN penilaian_video_digital pv
+        ON pv.id_pengajuan = p.id_pengajuan
+
+    WHERE v.id_reviewer = ?
+      AND v.status_verifikasi = 'diterima'
+
+    ORDER BY p.tanggal_pengajuan DESC
+";
+
+$stmtVideo = $koneksi->prepare($sqlVideo);
+
+if (!$stmtVideo) {
+    die("Query tugas video gagal: " . e($koneksi->error));
+}
+
+$stmtVideo->bind_param("i", $id_reviewer);
+$stmtVideo->execute();
+
+$resultVideo = $stmtVideo->get_result();
+
+while ($row = $resultVideo->fetch_assoc()) {
+
+    $selesai = (int)$row['sudah_selesai'] === 1;
+
+    $tugas[] = [
+        'id'       => (int)$row['id_pengajuan'],
+        'jenis'    => 'video',
+        'judul'    => $row['mata_kuliah'],
+        'pengusul' => $row['nama_pengusul'],
+        'jurusan'  => $row['jurusan_pengusul'] ?: '-',
+        'tanggal'  => $row['tanggal_pengajuan'],
+        'status'   => $selesai ? 'selesai' : 'menunggu'
+    ];
+}
+
+$stmtVideo->close();
+
+/* =========================================================
+   URUTKAN TUGAS
+========================================================= */
+
+usort($tugas, function ($a, $b) {
+    return strtotime($b['tanggal'] ?? '') <=> strtotime($a['tanggal'] ?? '');
+});
+
+/* =========================================================
+   STATISTIK
+========================================================= */
+
+$tugasMenunggu = array_values(array_filter($tugas, function ($t) {
+    return $t['status'] === 'menunggu';
+}));
+
+$tugasSelesai = array_values(array_filter($tugas, function ($t) {
+    return $t['status'] === 'selesai';
+}));
+
+$totalMenunggu = count($tugasMenunggu);
+$totalSelesai = count($tugasSelesai);
+
+/* =========================================================
+   FILTER JURUSAN
+========================================================= */
+
+$jurusanList = array_values(array_unique(
+    array_filter(array_column($tugasMenunggu, 'jurusan'))
+));
+
+sort($jurusanList);
 
 ?>
 <!DOCTYPE html>
@@ -153,7 +267,9 @@ function tglIndo(string $iso): string
             --purple-tint: #f5f3ff;
         }
 
-        /* GLOBAL */
+        * {
+            box-sizing: border-box;
+        }
 
         body {
             background-color: #f8fafc;
@@ -587,7 +703,6 @@ function tglIndo(string $iso): string
         /* RESPONSIVE */
 
         @media (max-width: 768px) {
-
             .sidebar {
                 left: -250px;
             }
@@ -680,6 +795,9 @@ function tglIndo(string $iso): string
                 <div>
                     <div class="eyebrow">Dashboard Reviewer</div>
                     <h3>Daftar Tugas Review</h3>
+                    <div class="text-secondary small mt-1">
+                        Selamat datang, <?= e($reviewer['nama']); ?>
+                    </div>
                 </div>
 
                 <nav aria-label="breadcrumb">
@@ -713,10 +831,7 @@ function tglIndo(string $iso): string
 
                         <div>
                             <div class="label">Menunggu Direview</div>
-
-                            <p class="value">
-                                <?php echo $totalMenunggu; ?>
-                            </p>
+                            <p class="value"><?= $totalMenunggu; ?></p>
                         </div>
 
                     </div>
@@ -731,10 +846,7 @@ function tglIndo(string $iso): string
 
                         <div>
                             <div class="label">Selesai Direview</div>
-
-                            <p class="value">
-                                <?php echo $totalSelesai; ?>
-                            </p>
+                            <p class="value"><?= $totalSelesai; ?></p>
                         </div>
 
                     </div>
@@ -765,16 +877,12 @@ function tglIndo(string $iso): string
 
                 <select id="filterJurusan" class="form-select">
 
-                    <option value="">
-                        Semua Jurusan
-                    </option>
+                    <option value="">Semua Jurusan</option>
 
                     <?php foreach ($jurusanList as $j): ?>
-
-                        <option value="<?php echo htmlspecialchars($j, ENT_QUOTES, 'UTF-8'); ?>">
-                            <?php echo htmlspecialchars($j); ?>
+                        <option value="<?= e($j); ?>">
+                            <?= e($j); ?>
                         </option>
-
                     <?php endforeach; ?>
 
                 </select>
@@ -821,16 +929,15 @@ function tglIndo(string $iso): string
                                 <?php foreach ($tugasMenunggu as $i => $t): ?>
 
                                     <?php
-                                    // Routing berdasarkan jenis karya.
                                     $target_file = (
                                         $t['jenis'] === 'video'
                                     ) ? 'penilaian_video.php' : 'penilaian_buku.php';
                                     ?>
 
-                                    <tr data-jurusan="<?php echo htmlspecialchars($t['jurusan'], ENT_QUOTES, 'UTF-8'); ?>">
+                                    <tr data-jurusan="<?= e($t['jurusan']); ?>">
 
                                         <td data-label="No">
-                                            <?php echo $i + 1; ?>
+                                            <?= $i + 1; ?>
                                         </td>
 
                                         <td data-label="Jenis">
@@ -856,31 +963,29 @@ function tglIndo(string $iso): string
                                         <td data-label="Judul">
 
                                             <span class="judul">
-                                                <?php echo htmlspecialchars($t['judul']); ?>
+                                                <?= e($t['judul']); ?>
                                             </span>
 
                                         </td>
 
                                         <td data-label="Dosen">
-                                            <?php echo htmlspecialchars($t['pengusul']); ?>
+                                            <?= e($t['pengusul']); ?>
                                         </td>
 
                                         <td data-label="Jurusan">
-                                            <?php echo htmlspecialchars($t['jurusan']); ?>
+                                            <?= e($t['jurusan']); ?>
                                         </td>
 
                                         <td data-label="Tanggal">
-
                                             <span class="sub">
-                                                <?php echo tglIndo($t['tanggal']); ?>
+                                                <?= tglIndo((string)$t['tanggal']); ?>
                                             </span>
-
                                         </td>
 
                                         <td data-label="Aksi">
 
                                             <a
-                                                href="<?php echo htmlspecialchars($target_file); ?>?id=<?php echo (int)$t['id']; ?>"
+                                                href="<?= e($target_file); ?>?id=<?= (int)$t['id']; ?>"
                                                 class="btn-nilai"
                                             >
                                                 <i class="bi bi-pencil-square"></i>
@@ -898,7 +1003,7 @@ function tglIndo(string $iso): string
                             <!-- EMPTY STATE -->
 
                             <tr id="emptyRow"
-                                style="<?php echo count($tugasMenunggu) === 0 ? '' : 'display:none;'; ?>">
+                                style="<?= count($tugasMenunggu) === 0 ? '' : 'display:none;'; ?>">
 
                                 <td colspan="7">
 
@@ -932,13 +1037,13 @@ function tglIndo(string $iso): string
 
                     Menampilkan
                     <strong id="countVisible">
-                        <?php echo count($tugasMenunggu); ?>
+                        <?= count($tugasMenunggu); ?>
                     </strong>
 
                     dari
 
-                    <strong>
-                        <?php echo count($tugasMenunggu); ?>
+                    <strong id="countTotal">
+                        <?= count($tugasMenunggu); ?>
                     </strong>
 
                     tugas
@@ -954,21 +1059,17 @@ function tglIndo(string $iso): string
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 
     <script>
-
-        // =====================================
-        // TOGGLE SIDEBAR MOBILE
-        // =====================================
+        /* =====================================
+           TOGGLE SIDEBAR MOBILE
+        ===================================== */
 
         document.getElementById('toggleSidebar')?.addEventListener('click', function () {
-
             document.getElementById('sidebar')?.classList.toggle('show');
-
         });
 
-
-        // =====================================
-        // FILTER DAN SEARCH
-        // =====================================
+        /* =====================================
+           FILTER DAN SEARCH
+        ===================================== */
 
         (function () {
 
@@ -981,8 +1082,6 @@ function tglIndo(string $iso): string
 
             const emptyRow = document.getElementById('emptyRow');
             const countEl = document.getElementById('countVisible');
-
-            const totalData = rows.length;
 
             function applyFilter() {
 
@@ -1022,11 +1121,9 @@ function tglIndo(string $iso): string
             }
 
             filter.addEventListener('change', applyFilter);
-
             search.addEventListener('input', applyFilter);
 
         })();
-
     </script>
 
 </body>

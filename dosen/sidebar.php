@@ -171,8 +171,8 @@ $page = basename($_SERVER['PHP_SELF']);
         </li>
 
         <li>
-            <a href="penilaian.php" class="<?= ($page == 'penilaian.php') ? 'active' : ''; ?>">
-                <i class="bi bi-star"></i> Penilaian
+            <a href="riwayat.php" class="<?= ($page == 'riwayat.php') ? 'active' : ''; ?>">
+                <i class="bi bi-star"></i> Riwayat
             </a>
         </li>
 

@@ -722,6 +722,26 @@ while ($j = mysqli_fetch_assoc($qJur)) {
 
       buatDonut('Nasional', labelsNasional, dataNasional, colorsNasional, totalNasional, 'nasional');
       buatDonut('Internasional', labelsInt.length ? labelsInt : ['Kosong'], dataInt.length ? dataInt : [0], colorsInt.length ? colorsInt : ['#e9ecef'], totalInt, 'internasional');
+
+      // ==========================================
+      // TAMBAHAN: DETEKSI URL PARAMETER UNTUK TAB
+      // ==========================================
+      const urlParams = new URLSearchParams(window.location.search);
+      const tab = urlParams.get('tab');
+
+      if (tab === 'internasional') {
+          const tabTrigger = document.querySelector('#internasional-tab');
+          if (tabTrigger) {
+              const tabInstance = new bootstrap.Tab(tabTrigger);
+              tabInstance.show();
+          }
+      } else if (tab === 'nasional') {
+          const tabTrigger = document.querySelector('#nasional-tab');
+          if (tabTrigger) {
+              const tabInstance = new bootstrap.Tab(tabTrigger);
+              tabInstance.show();
+          }
+      }
     });
 
     let filterState = {

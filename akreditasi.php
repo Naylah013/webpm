@@ -2,28 +2,77 @@
 include "koneksi.php";
 
 // ==========================================
-// 1. SETUP ANGKA SESUAI PERMINTAAN PEMBIMBING
-// ==========================================
-// Angka ini dikunci mati biar ga berantakan
-$total_prodi_nas_kotak  = 26;
-$total_prodi_int_kotak  = 6;
-$total_prodi_cert_kotak = 1;
-
-// ==========================================
-// 2. QUERY UNTUK PERGURUAN TINGGI & UNIT KERJA
+// 1. QUERY PERGURUAN TINGGI (REAL)
 // ==========================================
 $q_pt = mysqli_query($koneksi, "SELECT COUNT(DISTINCT id_lembaga) AS total FROM akreditasi_perguruan");
 $total_pt = mysqli_fetch_assoc($q_pt)['total'] ?? 0;
 
+// ==========================================
+// 2. QUERY UNIT KERJA (REAL)
+// ==========================================
 $q_unit = mysqli_query($koneksi, "SELECT COUNT(DISTINCT id_unit) AS total FROM akreditasi WHERE akreditasi = 'unit kerja'");
 $total_unit = mysqli_fetch_assoc($q_unit)['total'] ?? 0;
 
 // ==========================================
-// 3. LOGIKA GRAFIK DONAT (HANYA NASIONAL & INTERNASIONAL)
+// 3. QUERY DATA PRODI (REAL, LOGIKA SAMA DENGAN akre_prodi.php)
 // ==========================================
-$total_prodi_int_grafik = 6;
-$total_prodi_nas_grafik = 26 - 6; // Hasilnya 20
-$total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 + 6 = 26
+$query_prodi = "
+    SELECT * FROM (
+        SELECT 
+            a1.id_prodi,
+            a1.id_lembaga,
+            a1.id_jenis,
+            a1.peringkat,
+            a1.tanggal_berakhir,
+            ps.nama_program_studi,
+            ps.nama_jurusan,
+            ja.jenis_akreditasi,
+            l.nama_lembaga,
+            ROW_NUMBER() OVER (
+                PARTITION BY a1.id_prodi,
+                CASE 
+                    WHEN LOWER(ja.jenis_akreditasi) = 'internasional' THEN 'int'
+                    WHEN LOWER(ja.jenis_akreditasi) LIKE '%tersertifikasi%' THEN 'int'
+                    ELSE 'nas'
+                END
+                ORDER BY a1.tanggal_berakhir DESC
+            ) as rn
+        FROM akreditasi a1
+        INNER JOIN program_studi ps ON a1.id_prodi = ps.id_prodi
+        LEFT JOIN jenis_akreditasi ja ON a1.id_jenis = ja.id_jenis
+        LEFT JOIN lembaga l ON a1.id_lembaga = l.id_lembaga
+        WHERE a1.akreditasi = 'program studi'
+    ) AS subquery
+    WHERE rn = 1
+";
+$result_prodi = mysqli_query($koneksi, $query_prodi);
+
+$total_prodi_nas = 0; 
+$total_prodi_int = 0; 
+
+if ($result_prodi) {
+    while ($row = mysqli_fetch_assoc($result_prodi)) {
+        $tipe = isset($row['jenis_akreditasi']) ? strtolower($row['jenis_akreditasi']) : 'nasional';
+        $is_int  = (strpos($tipe, 'internasional') !== false);
+        $is_cert = (strpos($tipe, 'tersertifikasi') !== false);
+
+        if ($is_int || $is_cert) {
+            $total_prodi_int++;
+        } else {
+            $total_prodi_nas++;
+        }
+    }
+}
+
+// ==========================================
+// 4. LOGIKA GRAFIK DONAT
+// ==========================================
+$total_prodi_nas_grafik = $total_prodi_nas;
+$total_prodi_int_grafik = $total_prodi_int;
+$total_grafik_prodi     = $total_prodi_nas_grafik + $total_prodi_int_grafik;
+
+$total_prodi_nas_kotak  = $total_prodi_nas;
+$total_prodi_int_kotak  = $total_prodi_int;
 ?>
 
 <!DOCTYPE html>
@@ -49,36 +98,21 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 
   <style>
-    /* =====================================================
-       DESIGN TOKENS — Editorial Academic Premium
-       ===================================================== */
     :root {
       --ink: #0b1524;
       --ink-soft: #4a5568;
       --ink-mute: #718096;
       --line: #e6e8ec;
-      --line-soft: #f0f2f5;
       --paper: #ffffff;
-      --paper-alt: #fafbfc;
-
-      --brand: #0b2c4d;          /* navy institutional */
-      --brand-600: #113a63;
+      --brand: #0b2c4d;
       --brand-tint: #eef3f8;
-
-      --teal: #0f5f5c;           /* deep teal, restrained */
+      --teal: #0f5f5c;
       --teal-tint: #e9f2f1;
-
-      --gold: #a67c2e;           /* muted gold accent */
+      --gold: #a67c2e;
       --gold-tint: #f7f1e3;
-
       --info: #0b6e7a;
-      --warn: #a67c2e;
-
-      --radius-sm: 6px;
       --radius: 10px;
       --radius-lg: 16px;
-
-      --shadow-xs: 0 1px 2px rgba(11,21,36,.04);
       --shadow-sm: 0 1px 3px rgba(11,21,36,.06), 0 1px 2px rgba(11,21,36,.04);
       --shadow-md: 0 12px 32px -16px rgba(11,21,36,.18);
       --shadow-lg: 0 24px 48px -24px rgba(11,21,36,.22);
@@ -89,9 +123,7 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
     body {
       font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
       color: var(--ink);
-      background:
-        radial-gradient(1200px 600px at 50% -200px, #eef3f8 0%, transparent 60%),
-        linear-gradient(180deg, #ffffff 0%, #fafbfc 100%);
+      background: radial-gradient(1200px 600px at 50% -200px, #eef3f8 0%, transparent 60%), linear-gradient(180deg, #ffffff 0%, #fafbfc 100%);
       background-attachment: fixed;
     }
 
@@ -101,45 +133,10 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
       color: var(--ink);
     }
 
-    /* =====================================================
-       PAGE HEADER — ganti tampilan hero, konten sama
-       ===================================================== */
-    .page-header {
-      padding: 150px 0 56px 0;
-      text-align: center;
-      position: relative;
-    }
-    .page-header .eyebrow {
-      display: inline-block;
-      font-size: .72rem;
-      font-weight: 700;
-      letter-spacing: .22em;
-      text-transform: uppercase;
-      color: var(--ink-mute);
-      margin-bottom: 18px;
-      padding-bottom: 10px;
-      border-bottom: 1px solid var(--line);
-    }
-    .page-header h2 {
-      font-family: 'Source Serif 4', Georgia, serif;
-      font-weight: 600;
-      font-size: clamp(2rem, 4vw, 3rem);
-      line-height: 1.1;
-      color: var(--brand);
-      margin-bottom: 16px;
-      letter-spacing: -0.02em;
-    }
-    .page-header p {
-      color: var(--ink-soft);
-      font-size: 1.02rem;
-      max-width: 620px;
-      margin: 0 auto;
-      line-height: 1.65;
-    }
+    .page-header { padding: 150px 0 56px 0; text-align: center; position: relative; }
+    .page-header h2 { font-weight: 600; font-size: clamp(2rem, 4vw, 3rem); line-height: 1.1; color: var(--brand); margin-bottom: 16px; }
+    .page-header p { color: var(--ink-soft); font-size: 1.02rem; max-width: 620px; margin: 0 auto; line-height: 1.65; }
 
-    /* =====================================================
-       DASHBOARD WRAPPER — panel utama
-       ===================================================== */
     .dashboard-wrapper {
       background: var(--paper);
       border: 1px solid var(--line);
@@ -150,47 +147,17 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
       position: relative;
     }
     .dashboard-wrapper::before {
-      /* aksen garis emas tipis di atas panel */
-      content: '';
-      position: absolute;
-      top: 0; left: 2.5rem; right: 2.5rem;
-      height: 2px;
-      background: linear-gradient(90deg, transparent, var(--gold) 20%, var(--gold) 80%, transparent);
-      border-radius: 2px;
+      content: ''; position: absolute; top: 0; left: 2.5rem; right: 2.5rem; height: 2px;
+      background: linear-gradient(90deg, transparent, var(--gold) 20%, var(--gold) 80%, transparent); border-radius: 2px;
     }
 
-    .panel-label {
-      font-size: .68rem;
-      font-weight: 700;
-      letter-spacing: .2em;
-      text-transform: uppercase;
-      color: var(--ink-mute);
-      display: block;
-      margin-bottom: 14px;
-    }
+    .panel-label { font-size: .68rem; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--ink-mute); display: block; margin-bottom: 14px; }
 
-    /* Diagram wrapper — bentuk & ukuran tetap */
-    .chart-wrapper {
-      position: relative;
-      width: 160px;
-      height: 160px;
-      margin: 0 auto;
-    }
-    .chart-wrapper canvas {
-      position: relative;
-      z-index: 2;
-    }
-    .chart-caption {
-      margin-top: 18px;
-      font-size: .74rem;
-      color: var(--ink-mute);
-      letter-spacing: .02em;
-      line-height: 1.5;
-    }
+    .chart-wrapper { position: relative; width: 160px; height: 160px; margin: 0 auto; }
+    .chart-wrapper canvas { position: relative; z-index: 2; }
+    .chart-caption { margin-top: 18px; font-size: .74rem; color: var(--ink-mute); letter-spacing: .02em; line-height: 1.5; }
 
-    /* =====================================================
-       STAT CARD — 5 kotak kecil, tampilan premium
-       ===================================================== */
+    /* STAT CARD DENGAN HOVER & LINK */
     .stat-card-small {
       background: var(--paper);
       border: 1px solid var(--line);
@@ -199,176 +166,61 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
       transition: border-color .25s ease, transform .25s ease, box-shadow .25s ease;
       position: relative;
       overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 100%;
+      text-decoration: none; /* Penting untuk tag <a> */
+      color: inherit;        /* Penting untuk tag <a> */
+      cursor: pointer;
     }
     .stat-card-small::after {
-      content: '';
-      position: absolute;
-      left: 0; right: 0; bottom: 0;
-      height: 2px;
-      background: var(--brand);
-      transform: scaleX(0);
-      transform-origin: left;
-      transition: transform .3s ease;
+      content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--brand);
+      transform: scaleX(0); transform-origin: left; transition: transform .3s ease;
     }
-    .stat-card-small:hover {
-      border-color: #cbd5e1;
-      transform: translateY(-3px);
-      box-shadow: var(--shadow-md);
-    }
-    .stat-card-small:hover::after {
-      transform: scaleX(1);
-    }
+    .stat-card-small:hover { border-color: #cbd5e1; transform: translateY(-3px); box-shadow: var(--shadow-md); }
+    .stat-card-small:hover::after { transform: scaleX(1); }
 
     .stat-card-small .icon-badge {
-      width: 40px;
-      height: 40px;
-      border-radius: 8px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 1.1rem;
-      background: var(--brand-tint);
-      color: var(--brand);
-      margin-bottom: 16px;
+      width: 40px; height: 40px; border-radius: 8px; display: flex; align-items: center; justify-content: center;
+      font-size: 1.1rem; background: var(--brand-tint); color: var(--brand); margin-bottom: 16px;
     }
     .stat-card-small.is-teal .icon-badge { background: var(--teal-tint); color: var(--teal); }
     .stat-card-small.is-info .icon-badge { background: #e6f1f3; color: var(--info); }
     .stat-card-small.is-gold .icon-badge { background: var(--gold-tint); color: var(--gold); }
-    .stat-card-small.is-violet .icon-badge { background: #efeafa; color: #5b3fa8; }
 
-    .stat-card-small h3 {
-      font-family: 'Source Serif 4', Georgia, serif;
-      font-weight: 600;
-      font-size: 1.85rem;
-      line-height: 1;
-      color: var(--ink);
-      margin: 0 0 6px;
-      letter-spacing: -0.02em;
-    }
-    .stat-card-small small {
-      font-size: .64rem;
-      font-weight: 700;
-      letter-spacing: .14em;
-      text-transform: uppercase;
-      color: var(--ink-mute);
-    }
+    .stat-card-small h3 { font-family: 'Source Serif 4', Georgia, serif; font-weight: 600; font-size: 1.85rem; line-height: 1; color: var(--ink); margin: 0 0 6px; letter-spacing: -0.02em; }
+    .stat-card-small small { font-size: .64rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-mute); }
 
-    /* =====================================================
-       NAV CARD — 3 kartu kategori
-       ===================================================== */
-    .card-nav {
-      background: var(--paper);
-      border: 1px solid var(--line);
-      border-radius: var(--radius-lg);
-      overflow: hidden;
-      position: relative;
-      transition: border-color .25s ease, transform .25s ease, box-shadow .25s ease;
-      height: 100%;
-      display: flex;
-      flex-direction: column;
-    }
-    .card-nav:hover {
-      border-color: #cbd5e1;
-      transform: translateY(-4px);
-      box-shadow: var(--shadow-lg);
-    }
-    .card-nav .accent {
-      height: 3px;
-      width: 100%;
-    }
+    /* NAV CARD BAWAH */
+    .card-nav { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; position: relative; transition: border-color .25s ease, transform .25s ease, box-shadow .25s ease; height: 100%; display: flex; flex-direction: column; }
+    .card-nav:hover { border-color: #cbd5e1; transform: translateY(-4px); box-shadow: var(--shadow-lg); }
+    .card-nav .accent { height: 3px; width: 100%; }
     .card-nav.pt-card .accent    { background: var(--brand); }
     .card-nav.unit-card .accent  { background: var(--teal); }
     .card-nav.prodi-card .accent { background: var(--gold); }
 
-    .card-nav .card-body {
-      padding: 2.25rem 2rem 2rem;
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      text-align: left;
-      flex: 1;
-    }
-
-    .card-nav .icon-box {
-      width: 56px;
-      height: 56px;
-      border-radius: 10px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 1.5rem;
-      margin-bottom: 22px;
-      transition: transform .3s ease;
-    }
+    .card-nav .card-body { padding: 2.25rem 2rem 2rem; display: flex; flex-direction: column; align-items: flex-start; text-align: left; flex: 1; }
+    .card-nav .icon-box { width: 56px; height: 56px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; margin-bottom: 22px; transition: transform .3s ease; }
     .card-nav:hover .icon-box { transform: translateY(-2px); }
     .card-nav.pt-card .icon-box    { background: var(--brand-tint); color: var(--brand); }
     .card-nav.unit-card .icon-box  { background: var(--teal-tint);  color: var(--teal); }
     .card-nav.prodi-card .icon-box { background: var(--gold-tint);  color: var(--gold); }
 
-    .card-nav h4 {
-      font-family: 'Source Serif 4', Georgia, serif;
-      font-weight: 600;
-      font-size: 1.35rem;
-      color: var(--ink);
-      margin: 0 0 10px;
-      letter-spacing: -0.015em;
-    }
-    .card-nav p {
-      color: var(--ink-soft);
-      font-size: .9rem;
-      line-height: 1.65;
-      margin: 0 0 22px;
-    }
+    .card-nav h4 { font-family: 'Source Serif 4', Georgia, serif; font-weight: 600; font-size: 1.35rem; color: var(--ink); margin: 0 0 10px; letter-spacing: -0.015em; }
+    .card-nav p { color: var(--ink-soft); font-size: .9rem; line-height: 1.65; margin: 0 0 22px; }
 
-    .card-nav .btn-link-arrow {
-      margin-top: auto;
-      display: inline-flex;
-      align-items: center;
-      gap: .45rem;
-      font-size: .8rem;
-      font-weight: 700;
-      letter-spacing: .08em;
-      text-transform: uppercase;
-      color: var(--brand);
-      text-decoration: none;
-      padding-bottom: 4px;
-      border-bottom: 1px solid transparent;
-      transition: border-color .2s ease, gap .2s ease;
-    }
+    .card-nav .btn-link-arrow { margin-top: auto; display: inline-flex; align-items: center; gap: .45rem; font-size: .8rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--brand); text-decoration: none; padding-bottom: 4px; border-bottom: 1px solid transparent; transition: border-color .2s ease, gap .2s ease; }
     .card-nav.unit-card .btn-link-arrow  { color: var(--teal); }
     .card-nav.prodi-card .btn-link-arrow { color: var(--gold); }
-    .card-nav:hover .btn-link-arrow {
-      border-bottom-color: currentColor;
-      gap: .65rem;
-    }
+    .card-nav:hover .btn-link-arrow { border-bottom-color: currentColor; gap: .65rem; }
 
-    .section-divider {
-      display: flex;
-      align-items: center;
-      gap: 1rem;
-      margin: 0 0 2rem;
-    }
-    .section-divider .label {
-      font-size: .7rem;
-      font-weight: 700;
-      letter-spacing: .22em;
-      text-transform: uppercase;
-      color: var(--ink-mute);
-      white-space: nowrap;
-    }
-    .section-divider .line {
-      flex: 1;
-      height: 1px;
-      background: var(--line);
-    }
+    .section-divider { display: flex; align-items: center; gap: 1rem; margin: 0 0 2rem; }
+    .section-divider .label { font-size: .7rem; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; color: var(--ink-mute); white-space: nowrap; }
+    .section-divider .line { flex: 1; height: 1px; background: var(--line); }
 
-    @media (min-width: 992px) {
-      .border-end-lg { border-right: 1px solid var(--line); }
-    }
-    @media (max-width: 991.98px) {
-      .dashboard-wrapper { padding: 2rem 1.5rem; }
-      .dashboard-wrapper::before { left: 1.5rem; right: 1.5rem; }
-    }
+    @media (min-width: 992px) { .border-end-lg { border-right: 1px solid var(--line); } }
+    @media (max-width: 991.98px) { .dashboard-wrapper { padding: 2rem 1.5rem; } .dashboard-wrapper::before { left: 1.5rem; right: 1.5rem; } }
   </style>
 </head>
 
@@ -392,9 +244,7 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
             </ul>
           </li>
           <li><a href="akreditasi.php" class="active">Akreditasi</a></li>
-
           <li><a href="program_fasilitasi.php">Program Fasilitasi P4M</a></li>
-
           <li><a href="berita.php">Berita</a></li>
         </ul>
         <i class="mobile-nav-toggle d-xl-none bi bi-list"></i>
@@ -416,7 +266,7 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
         <div class="dashboard-wrapper">
           <div class="row align-items-center">
 
-            <!-- KIRI: Diagram Donat (bentuk & data TIDAK diubah) -->
+            <!-- KIRI: Diagram Donat -->
             <div class="col-lg-3 text-center mb-4 mb-lg-0 border-end-lg">
               <span class="panel-label">Akreditasi Program Studi</span>
               <div class="chart-wrapper">
@@ -425,58 +275,52 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
               <div class="chart-caption">Distribusi prodi nasional &amp; internasional</div>
             </div>
 
-            <!-- KANAN: 5 Kotak Kecil (Angka tetap 26, 6, 1) -->
+            <!-- KANAN: 4 Kotak Kecil (Bisa Diklik) -->
             <div class="col-lg-9 ps-lg-5">
-              <div class="row row-cols-2 row-cols-md-3 row-cols-lg-5 g-3">
+              <div class="row row-cols-2 row-cols-md-2 row-cols-lg-4 g-3">
 
+                <!-- Card Perguruan Tinggi -->
                 <div class="col">
-                  <div class="stat-card-small h-100 d-flex flex-column justify-content-between">
+                  <a href="akre_perguruan.php" class="stat-card-small">
                     <div class="icon-badge"><i class="bi bi-building"></i></div>
                     <div>
                       <h3><?= $total_pt ?></h3>
                       <small>Perguruan Tinggi</small>
                     </div>
-                  </div>
+                  </a>
                 </div>
 
+                <!-- Card Unit Kerja -->
                 <div class="col">
-                  <div class="stat-card-small is-teal h-100 d-flex flex-column justify-content-between">
+                  <a href="akre_unit.php" class="stat-card-small is-teal">
                     <div class="icon-badge"><i class="bi bi-diagram-3"></i></div>
                     <div>
                       <h3><?= $total_unit ?></h3>
                       <small>Unit Kerja</small>
                     </div>
-                  </div>
+                  </a>
                 </div>
 
+                <!-- Card Prodi Nasional -->
                 <div class="col">
-                  <div class="stat-card-small is-info h-100 d-flex flex-column justify-content-between">
+                  <a href="akre_prodi.php?tab=nasional" class="stat-card-small is-info">
                     <div class="icon-badge"><i class="bi bi-mortarboard"></i></div>
                     <div>
                       <h3><?= $total_prodi_nas_kotak ?></h3>
                       <small>Prodi Nasional</small>
                     </div>
-                  </div>
+                  </a>
                 </div>
 
+                <!-- Card Prodi Internasional -->
                 <div class="col">
-                  <div class="stat-card-small is-gold h-100 d-flex flex-column justify-content-between">
+                  <a href="akre_prodi.php?tab=internasional" class="stat-card-small is-gold">
                     <div class="icon-badge"><i class="bi bi-globe"></i></div>
                     <div>
                       <h3><?= $total_prodi_int_kotak ?></h3>
                       <small>Prodi Internasional</small>
                     </div>
-                  </div>
-                </div>
-
-                <div class="col">
-                  <div class="stat-card-small is-violet h-100 d-flex flex-column justify-content-between">
-                    <div class="icon-badge"><i class="bi bi-patch-check"></i></div>
-                    <div>
-                      <h3><?= $total_prodi_cert_kotak ?></h3>
-                      <small>Prodi Tersertifikasi</small>
-                    </div>
-                  </div>
+                  </a>
                 </div>
 
               </div>
@@ -495,7 +339,6 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
         </div>
 
         <div class="row g-4 justify-content-center">
-
           <div class="col-md-4" data-aos="fade-up" data-aos-delay="100">
             <a href="akre_perguruan.php" class="text-decoration-none d-block h-100">
               <div class="card card-nav pt-card">
@@ -537,7 +380,6 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
               </div>
             </a>
           </div>
-
         </div>
       </div>
     </section>
@@ -568,9 +410,7 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
             <li><a href="index.php#features">Aplikasi</a></li>
             <li><a href="https://e-kuesioner.polibatam.ac.id/polibatam">Layanan</a></li>
             <li><a href="akreditasi.php">Akreditasi</a></li>
-
             <li><a href="program_fasilitasi.php">Program Fasilitasi P4M</a></li>
-
             <li><a href="berita.php">Berita</a></li>
           </ul>
         </div>
@@ -618,7 +458,6 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
     document.addEventListener("DOMContentLoaded", function() {
       AOS.init({ duration: 600, once: true, easing: 'ease-out-cubic' });
 
-      // Data GRAFIK: Nasional (20) dan Internasional (6). Total PAS 26.
       const dataStatistik = [
         <?= $total_prodi_nas_grafik ?>,
         <?= $total_prodi_int_grafik ?>
@@ -653,10 +492,7 @@ $total_grafik_prodi = $total_prodi_nas_grafik + $total_prodi_int_grafik; // 20 +
           labels: ['Prodi Nasional', 'Prodi Internasional'],
           datasets: [{
             data: dataStatistik,
-            backgroundColor: [
-              '#0dcaf0', // Info (Nasional)
-              '#ffc107'  // Warning (Internasional)
-            ],
+            backgroundColor: ['#0dcaf0', '#ffc107'],
             borderWidth: 0,
             hoverOffset: 8
           }]

@@ -1,92 +1,184 @@
 <?php
-include "koneksi.php";
-session_start();
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
 
-if (isset($_POST['submit'])) {
-  $username = $_POST['username'];
-  $password = $_POST['password'];
+require_once __DIR__ . '/koneksi.php';
 
+$error = "";
+$usernameInput = "";
 
-// =======================================================
-// AREA AKUN BAYANGAN (KHUSUS TESTING)
-// TANPA MENAMBAHKAN AKUN KE DATABASE
-// =======================================================
+if (!isset($koneksi) || !($koneksi instanceof mysqli)) {
+    die("Koneksi database tidak tersedia.");
+}
 
-  // AKUN DOSEN
-  if ($username === 'kafka' && $password === '123456') {
-    $_SESSION['id_user'] = 999;
-    $_SESSION['username'] = 'kafka';
-    $_SESSION['login'] = true;
-    $_SESSION['role'] = 'dosen';
+mysqli_set_charset($koneksi, "utf8mb4");
 
-    echo "<script>
-            alert('Login sebagai Dosen!');
-            window.location.href = 'dosen/index.php';
-        </script>";
-    exit;
-  }
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
-  // AKUN REVIEWER 1
-  if ($username === 'bintang' && $password === '123456') {
-    $_SESSION['id_user'] = 888;
-    $_SESSION['username'] = 'bintang';
-    $_SESSION['login'] = true;
-    $_SESSION['role'] = 'reviewer';
+    $usernameInput = trim($_POST['username'] ?? '');
+    $password = $_POST['password'] ?? '';
 
-    echo "<script>
-            alert('Login sebagai Reviewer 1!');
-            window.location.href = 'reviewer/index.php';
-        </script>";
-    exit;
-  }
-
-  // AKUN REVIEWER 2
-  if ($username === 'timora' && $password === '123456') {
-    $_SESSION['id_user'] = 887;
-    $_SESSION['username'] = 'timora';
-    $_SESSION['login'] = true;
-    $_SESSION['role'] = 'reviewer';
-
-    echo "<script>
-            alert('Login sebagai Reviewer 2!');
-            window.location.href = 'reviewer/index.php';
-        </script>";
-    exit;
-  }
-
-  // =======================================================
-  // AKHIR AREA AKUN BAYANGAN
-  // =======================================================
-
-  // =======================================================
-
-  // LOGIN KE DATABASE (ADMIN)
-  $stmt = $koneksi->prepare("SELECT id_user, username, password FROM login WHERE username = ?");
-  $stmt->bind_param("s", $username);
-  $stmt->execute();
-
-  $result = $stmt->get_result();
-  $user = $result->fetch_assoc();
-
-  if ($user) {
-    if (password_verify($password, $user['password'])) {
-      $_SESSION['id_user'] = $user['id_user'];
-      $_SESSION['username'] = $user['username'];
-      $_SESSION['login'] = true;
-      $_SESSION['role'] = 'admin';
-
-      echo "<script>alert('Login sebagai Admin!'); window.location.href = 'admin/dashboard.php';</script>";
-      exit;
+    if ($usernameInput === '' || $password === '') {
+        $error = "Username dan password wajib diisi.";
     } else {
-      echo "<script>alert('Password salah!');</script>";
-    }
-  } else {
-    echo "<script>alert('Username tidak ditemukan!');</script>";
-  }
 
-  $stmt->close();
+        /*
+        =========================================================
+        1. AMBIL DATA AKUN
+        =========================================================
+        */
+
+        $stmt = $koneksi->prepare("
+            SELECT id_user, username, password, role
+            FROM login
+            WHERE username = ?
+            LIMIT 1
+        ");
+
+        if (!$stmt) {
+            error_log("Login prepare error: " . $koneksi->error);
+            $error = "Terjadi kesalahan pada sistem. Silakan coba lagi.";
+        } else {
+
+            $stmt->bind_param("s", $usernameInput);
+
+            if (!$stmt->execute()) {
+                error_log("Login execute error: " . $stmt->error);
+                $error = "Terjadi kesalahan pada sistem. Silakan coba lagi.";
+                $stmt->close();
+
+            } else {
+
+                $result = $stmt->get_result();
+                $user = $result ? $result->fetch_assoc() : null;
+
+                $stmt->close();
+
+                if (!$user) {
+                    $error = "Username tidak ditemukan.";
+
+                } elseif (!password_verify($password, $user['password'])) {
+                    $error = "Password yang kamu masukkan salah.";
+
+                } else {
+
+                    $id_user = (int) $user['id_user'];
+                    $db_username = $user['username'];
+                    $role = strtolower(trim($user['role']));
+
+                    $allowed_roles = [
+                        'admin',
+                        'dosen',
+                        'reviewer'
+                    ];
+
+                    if (!in_array($role, $allowed_roles, true)) {
+                        $error = "Role akun tidak dikenali. Hubungi administrator.";
+                    }
+
+                    /*
+                    =========================================================
+                    2. VALIDASI IDENTITAS REVIEWER
+                    =========================================================
+                    */
+
+                    $id_reviewer = null;
+
+                    if ($error === '' && $role === 'reviewer') {
+
+                        $check = $koneksi->prepare("
+                            SELECT id_reviewer
+                            FROM reviewer
+                            WHERE id_user = ?
+                              AND status = 'Aktif'
+                            LIMIT 1
+                        ");
+
+                        if (!$check) {
+                            error_log("Reviewer prepare error: " . $koneksi->error);
+                            $error = "Terjadi kesalahan saat memeriksa akun reviewer.";
+
+                        } else {
+
+                            $check->bind_param("i", $id_user);
+
+                            if (!$check->execute()) {
+                                error_log("Reviewer execute error: " . $check->error);
+                                $error = "Gagal memeriksa data reviewer.";
+
+                            } else {
+
+                                $check->bind_result($id_reviewer_db);
+
+                                if ($check->fetch()) {
+                                    $id_reviewer = (int) $id_reviewer_db;
+                                } else {
+                                    $error = "Akun reviewer belum terdaftar atau sedang nonaktif.";
+                                }
+                            }
+
+                            $check->close();
+                        }
+                    }
+
+                    /*
+                    =========================================================
+                    3. SIMPAN SESSION LOGIN
+                    =========================================================
+                    */
+
+                    if ($error === '') {
+
+                        session_regenerate_id(true);
+
+                        // Bersihkan session autentikasi sebelumnya.
+                        unset(
+                            $_SESSION['id_user'],
+                            $_SESSION['id_reviewer'],
+                            $_SESSION['username'],
+                            $_SESSION['role'],
+                            $_SESSION['login']
+                        );
+
+                        $_SESSION['id_user'] = $id_user;
+                        $_SESSION['username'] = $db_username;
+                        $_SESSION['login'] = true;
+                        $_SESSION['role'] = $role;
+
+                        // Simpan identitas reviewer secara khusus.
+                        if ($role === 'reviewer') {
+                            $_SESSION['id_reviewer'] = $id_reviewer;
+                        }
+
+                        /*
+                        =========================================================
+                        4. REDIRECT BERDASARKAN ROLE
+                        =========================================================
+                        */
+
+                        switch ($role) {
+
+                            case 'admin':
+                                header("Location: admin/dashboard.php");
+                                exit;
+
+                            case 'dosen':
+                                header("Location: dosen/index.php");
+                                exit;
+
+                            case 'reviewer':
+                                header("Location: reviewer/index.php");
+                                exit;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 ?>
+
 
 <!DOCTYPE html>
 <html lang="id">
@@ -385,6 +477,12 @@ if (isset($_POST['submit'])) {
           <h2 class="login-card__title">Masuk ke Akun Anda</h2>
           <p class="login-card__subtitle">Khusus admin, dosen, dan reviewer<br></p>
         </div>
+
+        <?php if ($error !== ''): ?>
+          <div class="alert alert-danger" role="alert" style="font-size:.88rem; border-radius:8px;">
+            <?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?>
+          </div>
+        <?php endif; ?>
 
         <form method="post" novalidate>
 

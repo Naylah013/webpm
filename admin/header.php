@@ -27,7 +27,8 @@ $programPages = [
     'verifikasi_video.php',
     'buku_isbn.php',
     'video_digital.php',
-    'publish_fasilitasi.php'
+    'publish_fasilitasi.php',
+    'manajemen_reviewer.php'
 ];
 
 // Menentukan apakah Kelola Program harus terbuka
@@ -166,6 +167,142 @@ $isProgramOpen = in_array($currentPage, $programPages);
             z-index: 1050;
         }
 
+        /* =====================================================
+           PERBAIKAN LAYOUT: MENCEGAH KONTEN SALING MENIMPA
+           ===================================================== */
+
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
+        }
+
+        html,
+        body {
+            min-height: 100%;
+            height: auto;
+        }
+
+        body {
+            overflow-x: hidden;
+        }
+
+        /* Wrapper utama jangan mengunci tinggi konten. */
+        .container-xxl {
+            min-height: 100vh;
+            height: auto !important;
+            align-items: flex-start;
+        }
+
+        /* Sidebar boleh scroll sendiri jika daftar menu bertambah panjang. */
+        .sidebar {
+            min-height: 100vh;
+            height: 100vh;
+            overflow-x: hidden;
+            overflow-y: auto;
+            z-index: 1040;
+        }
+
+        .sidebar .navbar,
+        .sidebar .navbar-nav {
+            width: 100%;
+            min-width: 0;
+        }
+
+        .sidebar .nav-link,
+        .sidebar .dropdown-item {
+            white-space: normal;
+            overflow-wrap: anywhere;
+            line-height: 1.45;
+        }
+
+        /* Dropdown Kelola Program mengalir ke bawah, bukan menutupi menu lain. */
+        .sidebar .nav-item.dropdown.show > .dropdown-menu,
+        .sidebar .nav-item.dropdown > .dropdown-menu.show {
+            position: static !important;
+            inset: auto !important;
+            transform: none !important;
+            float: none;
+            width: 100%;
+            min-width: 0;
+            margin: 0;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            box-shadow: none;
+            border: 0;
+        }
+
+        .sidebar .dropdown-menu .dropdown-item {
+            display: flex;
+            align-items: flex-start;
+            min-height: 36px;
+        }
+
+        /* Area halaman harus bisa melebar dan bertambah tinggi mengikuti isi. */
+        .content {
+            position: relative;
+            z-index: 1;
+            min-width: 0;
+            min-height: 100vh;
+            height: auto !important;
+            overflow: visible;
+        }
+
+        .content > * {
+            min-width: 0;
+        }
+
+        .content .container,
+        .content .container-fluid,
+        .content .row,
+        .content .card,
+        .content .card-body {
+            min-width: 0;
+        }
+
+        /* Teks panjang turun baris, bukan menimpa kolom atau elemen sebelahnya. */
+        .content p,
+        .content label,
+        .content th,
+        .content td,
+        .content .form-text,
+        .content .card-text,
+        .content .alert {
+            overflow-wrap: anywhere;
+            word-break: normal;
+        }
+
+        /* Navbar tetap sticky tetapi tidak menutupi konten di bawahnya. */
+        .content > nav.navbar.sticky-top {
+            position: sticky;
+            top: 0;
+            z-index: 1030;
+            min-height: 56px;
+        }
+
+        /* Elemen tabel dan form tidak dipaksa memiliki tinggi tetap. */
+        .content table {
+            max-width: 100%;
+        }
+
+        .content img,
+        .content video,
+        .content iframe {
+            max-width: 100%;
+        }
+
+        @media (max-width: 767.98px) {
+            .content {
+                width: 100%;
+                min-width: 0;
+            }
+
+            .content > nav.navbar {
+                padding-left: 12px !important;
+                padding-right: 12px !important;
+            }
+        }
+
     </style>
 </head>
 
@@ -227,7 +364,7 @@ $isProgramOpen = in_array($currentPage, $programPages);
                        data-bs-toggle="dropdown">
 
                         <i class="fa fa-cogs me-2"></i>
-                        Kelola Layanan
+                        Kelola Layanan P4M
 
                     </a>
 
@@ -266,7 +403,7 @@ $isProgramOpen = in_array($currentPage, $programPages);
                        data-bs-toggle="dropdown">
 
                         <i class="fa fa-user me-2"></i>
-                        Kelola Data
+                        Kelola Data Akreditasi
 
                     </a>
 
@@ -305,7 +442,7 @@ $isProgramOpen = in_array($currentPage, $programPages);
                        data-bs-toggle="dropdown">
 
                         <i class="fa fa-graduation-cap me-2"></i>
-                        Kelola Akreditasi
+                        Kelola Status Akreditasi
 
                     </a>
 
@@ -345,7 +482,7 @@ $isProgramOpen = in_array($currentPage, $programPages);
                        aria-expanded="<?= $isProgramOpen ? 'true' : 'false'; ?>">
 
                         <i class="fa fa-concierge-bell me-2"></i>
-                        Kelola Program
+                        Kelola Program Fasilitasi
 
                     </a>
 
@@ -449,6 +586,17 @@ $isProgramOpen = in_array($currentPage, $programPages);
                         </a>
 
 
+                        <!-- MANAJEMEN REVIEWER -->
+
+                        <a href="manajemen_reviewer.php"
+                           class="dropdown-item <?= $currentPage == 'manajemen_reviewer.php' ? 'active' : ''; ?>">
+
+                            <i class="fas fa-user-plus"></i>
+                            Manajemen Reviewer
+
+                        </a>
+
+
                     </div>
 
                 </div>
@@ -475,7 +623,6 @@ $isProgramOpen = in_array($currentPage, $programPages);
     </div>
 
     <!-- SIDEBAR END -->
-
 
 
     <!-- ================================================= -->

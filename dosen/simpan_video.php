@@ -5,11 +5,24 @@ require_once __DIR__ . '/../koneksi.php';
 
 /** @var mysqli $koneksi */
 
+date_default_timezone_set('Asia/Jakarta');
+
+// ============================================================
+// FUNGSI REDIRECT ERROR
+// ============================================================
+
 function kembaliDenganError($pesan)
 {
-    header('Location: video-digital.php?status=error&pesan=' . urlencode($pesan));
+    header(
+        'Location: video-digital.php?status=error&pesan=' .
+        urlencode($pesan)
+    );
     exit;
 }
+
+// ============================================================
+// VALIDASI METHOD REQUEST
+// ============================================================
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Location: video-digital.php');
@@ -20,10 +33,10 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 // PENGUNCIAN BACKEND: VERIFIKASI STATUS PENDAFTARAN
 // ============================================================
 
-date_default_timezone_set('Asia/Jakarta');
-
 $pendaftaranDibuka = false;
-$alasanKunci = 'Belum ada pengumuman pendaftaran yang berlaku. Pengajuan tidak dapat diterima.';
+
+$alasanKunci =
+    'Belum ada pengumuman pendaftaran yang berlaku. Pengajuan tidak dapat diterima.';
 
 $sqlPengumuman = "
     SELECT *
@@ -31,7 +44,6 @@ $sqlPengumuman = "
     WHERE (kategori = 'Video Digital' OR kategori = 'Semua')
       AND (
           tanggal_publikasi IS NULL
-          OR tanggal_publikasi = '0000-00-00 00:00:00'
           OR tanggal_publikasi <= NOW()
       )
     ORDER BY tanggal_publikasi DESC, id DESC
@@ -40,15 +52,45 @@ $sqlPengumuman = "
 
 $resPengumuman = mysqli_query($koneksi, $sqlPengumuman);
 
-if ($resPengumuman && mysqli_num_rows($resPengumuman) > 0) {
+if (!$resPengumuman) {
+    error_log(
+        'Query pengumuman Video Digital gagal: ' .
+        mysqli_error($koneksi)
+    );
+
+    kembaliDenganError(
+        'Status pendaftaran belum dapat diperiksa. Silakan coba lagi.'
+    );
+}
+
+if (mysqli_num_rows($resPengumuman) > 0) {
+
     $rowPengumuman = mysqli_fetch_assoc($resPengumuman);
-    $statusVal = strtolower(trim((string)($rowPengumuman['status'] ?? '')));
+
+    $statusVal = strtolower(
+        trim((string)($rowPengumuman['status'] ?? ''))
+    );
 
     $mulai = null;
-    if (!empty($rowPengumuman['tanggal_mulai'])) {
+    $selesai = null;
+
+    $tanggalMulai = trim(
+        (string)($rowPengumuman['tanggal_mulai'] ?? '')
+    );
+
+    $tanggalSelesai = trim(
+        (string)($rowPengumuman['tanggal_selesai'] ?? '')
+    );
+
+    // Validasi tanggal mulai
+    if (
+        $tanggalMulai !== '' &&
+        $tanggalMulai !== '0000-00-00 00:00:00' &&
+        $tanggalMulai !== '0000-00-00'
+    ) {
         try {
             $mulai = new DateTime(
-                $rowPengumuman['tanggal_mulai'],
+                $tanggalMulai,
                 new DateTimeZone('Asia/Jakarta')
             );
         } catch (Exception $e) {
@@ -56,31 +98,60 @@ if ($resPengumuman && mysqli_num_rows($resPengumuman) > 0) {
         }
     }
 
-    $selesai = null;
-    if (!empty($rowPengumuman['tanggal_selesai'])) {
+    // Validasi tanggal selesai
+    if (
+        $tanggalSelesai !== '' &&
+        $tanggalSelesai !== '0000-00-00 00:00:00' &&
+        $tanggalSelesai !== '0000-00-00'
+    ) {
         try {
             $selesai = new DateTime(
-                $rowPengumuman['tanggal_selesai'],
+                $tanggalSelesai,
                 new DateTimeZone('Asia/Jakarta')
             );
+
             $selesai->setTime(23, 59, 59);
+
         } catch (Exception $e) {
             $selesai = null;
         }
     }
 
-    $now = new DateTime('now', new DateTimeZone('Asia/Jakarta'));
+    $now = new DateTime(
+        'now',
+        new DateTimeZone('Asia/Jakarta')
+    );
 
-    if (in_array($statusVal, ['ditutup', 'tutup', 'closed'], true)) {
-        $alasanKunci = 'Pendaftaran sedang DITUTUP oleh Admin. Pengajuan tidak dapat diterima.';
+    if (
+        in_array(
+            $statusVal,
+            ['ditutup', 'tutup', 'closed'],
+            true
+        )
+    ) {
+
+        $alasanKunci =
+            'Pendaftaran sedang DITUTUP oleh Admin. Pengajuan tidak dapat diterima.';
+
     } elseif (!$mulai || !$selesai) {
-        $alasanKunci = 'Periode pendaftaran belum diatur dengan lengkap oleh Admin. Pengajuan tidak dapat diterima.';
+
+        $alasanKunci =
+            'Periode pendaftaran belum diatur dengan lengkap oleh Admin. Pengajuan tidak dapat diterima.';
+
     } elseif ($now < $mulai) {
-        $alasanKunci = 'Pendaftaran belum dibuka. Tanggal mulai belum tiba. Pengajuan tidak dapat diterima.';
+
+        $alasanKunci =
+            'Pendaftaran belum dibuka. Tanggal mulai belum tiba. Pengajuan tidak dapat diterima.';
+
     } elseif ($now > $selesai) {
-        $alasanKunci = 'Pendaftaran sudah berakhir. Tanggal pendaftaran telah lewat. Pengajuan tidak dapat diterima.';
+
+        $alasanKunci =
+            'Pendaftaran sudah berakhir. Tanggal pendaftaran telah lewat. Pengajuan tidak dapat diterima.';
+
     } else {
+
         $pendaftaranDibuka = true;
+
     }
 }
 
@@ -99,7 +170,9 @@ if (
     !is_string($token) ||
     !hash_equals($_SESSION['csrf_video_digital'], $token)
 ) {
-    kembaliDenganError('Sesi formulir tidak valid. Silakan muat ulang halaman.');
+    kembaliDenganError(
+        'Sesi formulir tidak valid. Silakan muat ulang halaman.'
+    );
 }
 
 // ============================================================
@@ -134,19 +207,37 @@ if (
     $anggota === null ||
     $produk === null
 ) {
-    kembaliDenganError('Data formulir tidak terbaca. Periksa kembali lalu kirim ulang.');
+    kembaliDenganError(
+        'Data formulir tidak terbaca. Periksa kembali lalu kirim ulang.'
+    );
 }
 
 // ============================================================
 // AMBIL IDENTITAS PENGUSUL
 // ============================================================
 
-$nama = trim((string)($proposalD['d_nama'] ?? ''));
-$nidn = trim((string)($proposalD['d_nidn'] ?? ''));
-$jurusan = trim((string)($proposalD['d_prodi'] ?? ''));
-$matkul = trim((string)($proposalD['d_matkul'] ?? ''));
+$nama = trim(
+    (string)($proposalD['d_nama'] ?? '')
+);
 
-if ($nama === '' || $nidn === '' || $jurusan === '' || $matkul === '') {
+$nidn = trim(
+    (string)($proposalD['d_nidn'] ?? '')
+);
+
+$jurusan = trim(
+    (string)($proposalD['d_prodi'] ?? '')
+);
+
+$matkul = trim(
+    (string)($proposalD['d_matkul'] ?? '')
+);
+
+if (
+    $nama === '' ||
+    $nidn === '' ||
+    $jurusan === '' ||
+    $matkul === ''
+) {
     kembaliDenganError(
         'Nama, NIDN/NIDK/NIP/NIK, jurusan/program studi, dan mata kuliah wajib diisi.'
     );
@@ -158,66 +249,117 @@ if ($nama === '' || $nidn === '' || $jurusan === '' || $matkul === '') {
 
 function validasiPdf($key, $label)
 {
-    if (!isset($_FILES[$key]) || !is_array($_FILES[$key])) {
-        kembaliDenganError("File {$label} wajib diunggah.");
+    if (
+        !isset($_FILES[$key]) ||
+        !is_array($_FILES[$key])
+    ) {
+        kembaliDenganError(
+            "File {$label} wajib diunggah."
+        );
     }
 
     $file = $_FILES[$key];
 
     if ($file['error'] !== UPLOAD_ERR_OK) {
-        kembaliDenganError("Terjadi kesalahan saat mengunggah {$label}.");
+        kembaliDenganError(
+            "Terjadi kesalahan saat mengunggah {$label}."
+        );
     }
 
     if (!is_uploaded_file($file['tmp_name'])) {
-        kembaliDenganError("Unggahan {$label} tidak valid.");
+        kembaliDenganError(
+            "Unggahan {$label} tidak valid."
+        );
     }
 
     $maxSize = 10 * 1024 * 1024;
 
-    if ($file['size'] <= 0 || $file['size'] > $maxSize) {
-        kembaliDenganError("Ukuran {$label} harus lebih dari 0 dan maksimal 10 MB.");
+    if (
+        $file['size'] <= 0 ||
+        $file['size'] > $maxSize
+    ) {
+        kembaliDenganError(
+            "Ukuran {$label} harus lebih dari 0 dan maksimal 10 MB."
+        );
     }
 
     $finfo = new finfo(FILEINFO_MIME_TYPE);
+
     $mime = $finfo->file($file['tmp_name']);
 
     if ($mime !== 'application/pdf') {
-        kembaliDenganError("{$label} harus berupa file PDF.");
+        kembaliDenganError(
+            "{$label} harus berupa file PDF."
+        );
     }
 
     return $file;
 }
 
-$fileC = validasiPdf('pdf_bagian_c', 'Surat Pernyataan (Lampiran C)');
-$fileD = validasiPdf('pdf_bagian_d', 'Proposal (Lampiran D)');
+$fileC = validasiPdf(
+    'pdf_bagian_c',
+    'Surat Pernyataan (Lampiran C)'
+);
+
+$fileD = validasiPdf(
+    'pdf_bagian_d',
+    'Proposal (Lampiran D)'
+);
 
 // ============================================================
 // SIMPAN FILE
 // ============================================================
 
-$uploadDir = __DIR__ . '/uploads/pengajuan_video_digital/';
+$uploadDir =
+    __DIR__ . '/uploads/pengajuan_video_digital/';
 
-if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true)) {
-    kembaliDenganError('Folder penyimpanan berkas tidak dapat dibuat.');
+if (
+    !is_dir($uploadDir) &&
+    !mkdir($uploadDir, 0755, true)
+) {
+    kembaliDenganError(
+        'Folder penyimpanan berkas tidak dapat dibuat.'
+    );
 }
 
-$namaC = 'lampiran_c_' . bin2hex(random_bytes(12)) . '.pdf';
-$namaD = 'lampiran_d_' . bin2hex(random_bytes(12)) . '.pdf';
+$namaC =
+    'lampiran_c_' . bin2hex(random_bytes(12)) . '.pdf';
+
+$namaD =
+    'lampiran_d_' . bin2hex(random_bytes(12)) . '.pdf';
 
 $tujuanC = $uploadDir . $namaC;
 $tujuanD = $uploadDir . $namaD;
 
-if (!move_uploaded_file($fileC['tmp_name'], $tujuanC)) {
-    kembaliDenganError('Gagal menyimpan PDF Lampiran C.');
+if (
+    !move_uploaded_file(
+        $fileC['tmp_name'],
+        $tujuanC
+    )
+) {
+    kembaliDenganError(
+        'Gagal menyimpan PDF Lampiran C.'
+    );
 }
 
-if (!move_uploaded_file($fileD['tmp_name'], $tujuanD)) {
+if (
+    !move_uploaded_file(
+        $fileD['tmp_name'],
+        $tujuanD
+    )
+) {
     @unlink($tujuanC);
-    kembaliDenganError('Gagal menyimpan PDF Lampiran D.');
+
+    kembaliDenganError(
+        'Gagal menyimpan PDF Lampiran D.'
+    );
 }
 
-$pathC = 'uploads/pengajuan_video_digital/' . $namaC;
-$pathD = 'uploads/pengajuan_video_digital/' . $namaD;
+$pathC =
+    'uploads/pengajuan_video_digital/' . $namaC;
+
+$pathD =
+    'uploads/pengajuan_video_digital/' . $namaD;
 
 // ============================================================
 // ENCODE JSON
@@ -225,26 +367,34 @@ $pathD = 'uploads/pengajuan_video_digital/' . $namaD;
 
 $lampiranCJson = json_encode(
     $lampiranC,
-    JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+    JSON_UNESCAPED_UNICODE |
+    JSON_UNESCAPED_SLASHES
 );
 
 $proposalDJson = json_encode(
     $proposalD,
-    JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+    JSON_UNESCAPED_UNICODE |
+    JSON_UNESCAPED_SLASHES
 );
 
 $anggotaJson = json_encode(
     $anggota,
-    JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+    JSON_UNESCAPED_UNICODE |
+    JSON_UNESCAPED_SLASHES
 );
 
 $produkJson = json_encode(
     $produk,
-    JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+    JSON_UNESCAPED_UNICODE |
+    JSON_UNESCAPED_SLASHES
 );
 
 $tteJson = $tte !== null
-    ? json_encode($tte, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+    ? json_encode(
+        $tte,
+        JSON_UNESCAPED_UNICODE |
+        JSON_UNESCAPED_SLASHES
+    )
     : null;
 
 // ============================================================
@@ -274,15 +424,23 @@ $sql = "
 $stmt = mysqli_prepare($koneksi, $sql);
 
 if (!$stmt) {
+
     @unlink($tujuanC);
     @unlink($tujuanD);
 
     error_log(
-        'Prepare pengajuan_video_digital gagal: ' . mysqli_error($koneksi)
+        'Prepare pengajuan_video_digital gagal: ' .
+        mysqli_error($koneksi)
     );
 
-    kembaliDenganError('Pengajuan belum dapat disimpan. Silakan coba lagi.');
+    kembaliDenganError(
+        'Pengajuan belum dapat disimpan. Silakan coba lagi.'
+    );
 }
+
+// ============================================================
+// BIND PARAMETER
+// ============================================================
 
 mysqli_stmt_bind_param(
     $stmt,
@@ -305,8 +463,10 @@ mysqli_stmt_bind_param(
 // ============================================================
 
 if (!mysqli_stmt_execute($stmt)) {
+
     error_log(
-        'Insert pengajuan_video_digital gagal: ' . mysqli_stmt_error($stmt)
+        'Insert pengajuan_video_digital gagal: ' .
+        mysqli_stmt_error($stmt)
     );
 
     mysqli_stmt_close($stmt);
@@ -314,12 +474,17 @@ if (!mysqli_stmt_execute($stmt)) {
     @unlink($tujuanC);
     @unlink($tujuanD);
 
-    kembaliDenganError('Pengajuan gagal disimpan ke database. Silakan coba lagi.');
+    kembaliDenganError(
+        'Pengajuan gagal disimpan ke database. Silakan coba lagi.'
+    );
 }
 
 mysqli_stmt_close($stmt);
 
-// Hapus token setelah pengajuan berhasil
+// ============================================================
+// SELESAI
+// ============================================================
+
 unset($_SESSION['csrf_video_digital']);
 
 header('Location: video-digital.php?status=success');

@@ -1,14 +1,11 @@
 
 <?php
 session_start();
-
 require_once __DIR__ . '/../koneksi.php';
 
-/*
-|--------------------------------------------------------------------------
-| CEK LOGIN ADMIN
-|--------------------------------------------------------------------------
-*/
+/* =========================================================
+   AUTENTIKASI ADMIN
+========================================================= */
 if (
     empty($_SESSION['login']) ||
     ($_SESSION['role'] ?? '') !== 'admin'
@@ -17,18 +14,12 @@ if (
     exit;
 }
 
-/*
-|--------------------------------------------------------------------------
-| FUNGSI BANTU
-|--------------------------------------------------------------------------
-*/
+/* =========================================================
+   FUNGSI BANTU
+========================================================= */
 function e($value)
 {
-    return htmlspecialchars(
-        (string)($value ?? ''),
-        ENT_QUOTES,
-        'UTF-8'
-    );
+    return htmlspecialchars((string)($value ?? ''), ENT_QUOTES, 'UTF-8');
 }
 
 function kembali($status, $pesan)
@@ -49,7 +40,6 @@ function decodeJson($json)
     }
 
     $data = json_decode($json, true);
-
     return is_array($data) ? $data : [];
 }
 
@@ -60,10 +50,10 @@ function badgeStatusVideo($status)
             return ['Berkas Lengkap', 'status-complete'];
 
         case 'revisi':
-            return ['Perlu Perbaikan', 'status-revision'];
+            return ['Ditolak / Perlu Perbaikan', 'status-revision'];
 
         default:
-            return ['Menunggu', 'status-waiting'];
+            return ['Menunggu Pemeriksaan', 'status-waiting'];
     }
 }
 
@@ -94,28 +84,75 @@ function pathVideoValid($path)
     return true;
 }
 
-/*
-|--------------------------------------------------------------------------
-| CSRF TOKEN
-|--------------------------------------------------------------------------
-*/
+function cariLinkVideo($proposal, $produk)
+{
+    $kemungkinanKey = [
+        'd_link_video',
+        'd_url_video',
+        'd_link_youtube',
+        'd_youtube',
+        'link_video',
+        'url_video',
+        'youtube',
+        'link_youtube',
+        'url_youtube',
+        'tautan_video',
+        'video_link'
+    ];
+
+    foreach ($kemungkinanKey as $key) {
+        if (
+            !empty($proposal[$key]) &&
+            filter_var($proposal[$key], FILTER_VALIDATE_URL)
+        ) {
+            $scheme = strtolower(
+                parse_url($proposal[$key], PHP_URL_SCHEME) ?? ''
+            );
+
+            if (in_array($scheme, ['http', 'https'], true)) {
+                return trim($proposal[$key]);
+            }
+        }
+    }
+
+    foreach ($produk as $item) {
+        if (!is_array($item)) {
+            continue;
+        }
+
+        foreach ($kemungkinanKey as $key) {
+            if (
+                !empty($item[$key]) &&
+                filter_var($item[$key], FILTER_VALIDATE_URL)
+            ) {
+                $scheme = strtolower(
+                    parse_url($item[$key], PHP_URL_SCHEME) ?? ''
+                );
+
+                if (in_array($scheme, ['http', 'https'], true)) {
+                    return trim($item[$key]);
+                }
+            }
+        }
+    }
+
+    return '';
+}
+
+/* =========================================================
+   CSRF TOKEN
+========================================================= */
 if (empty($_SESSION['csrf_verifikasi_video'])) {
     $_SESSION['csrf_verifikasi_video'] = bin2hex(random_bytes(32));
 }
 
-/*
-|--------------------------------------------------------------------------
-| AMBIL DAFTAR REVIEWER AKTIF
-|--------------------------------------------------------------------------
-*/
+/* =========================================================
+   AMBIL REVIEWER AKTIF
+========================================================= */
 $daftarReviewer = [];
 
 $queryReviewer = "
-    SELECT
-        id_reviewer,
-        nama,
-        email,
-        jurusan
+    SELECT id_reviewer, nama, email, jurusan
     FROM reviewer
     WHERE status = 'Aktif'
     ORDER BY jurusan ASC, nama ASC
@@ -132,18 +169,12 @@ while ($row = mysqli_fetch_assoc($resultReviewer)) {
     $daftarReviewer[] = $row;
 }
 
-/*
-|--------------------------------------------------------------------------
-| AMBIL DAFTAR JURUSAN REVIEWER
-|--------------------------------------------------------------------------
-| Jurusan diambil langsung dari tabel reviewer.
-| Tidak menggunakan id_prodi.
-|--------------------------------------------------------------------------
-*/
+/* =========================================================
+   DAFTAR JURUSAN REVIEWER
+========================================================= */
 $daftarJurusanReviewer = [];
 
 foreach ($daftarReviewer as $reviewer) {
-
     $jurusan = trim($reviewer['jurusan'] ?? '');
 
     if ($jurusan !== '') {
@@ -153,16 +184,14 @@ foreach ($daftarReviewer as $reviewer) {
 
 $daftarJurusanReviewer = array_values($daftarJurusanReviewer);
 
-sort(
-    $daftarJurusanReviewer,
-    SORT_NATURAL | SORT_FLAG_CASE
-);
+sort($daftarJurusanReviewer, SORT_NATURAL | SORT_FLAG_CASE);
 
-/*
-|--------------------------------------------------------------------------
-| PROSES VERIFIKASI DAN PENUGASAN REVIEWER
-|--------------------------------------------------------------------------
-*/
+/* =========================================================
+   PROSES VERIFIKASI ADMIN
+   PENTING:
+   Hanya status menunggu yang boleh diproses.
+   Status revisi dan diterima dikunci permanen di halaman ini.
+========================================================= */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $token = $_POST['csrf_token'] ?? '';
@@ -183,55 +212,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $catatan = trim($_POST['catatan_admin'] ?? '');
 
     if (!$idPengajuan || $idPengajuan <= 0) {
-        kembali('error', 'ID pengajuan tidak valid.');
+        kembali('error', 'Data pengajuan tidak valid.');
     }
 
     if (!in_array($aksi, ['lengkap', 'perbaikan'], true)) {
-        kembali('error', 'Aksi verifikasi tidak dikenali.');
+        kembali('error', 'Silakan pilih keputusan verifikasi.');
     }
 
-    if ($aksi === 'perbaikan' && $catatan === '') {
-        kembali('error', 'Catatan perbaikan wajib diisi.');
+    if ($catatan === '') {
+        kembali('error', 'Catatan pemeriksaan wajib diisi.');
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | CEK DATA PENGAJUAN
-    |--------------------------------------------------------------------------
-    */
-    $stmt = mysqli_prepare(
-        $koneksi,
-        "SELECT id_pengajuan
-         FROM pengajuan_video_digital
-         WHERE id_pengajuan = ?
-         LIMIT 1"
-    );
-
-    if (!$stmt) {
-        kembali('error', 'Gagal memeriksa data pengajuan.');
-    }
-
-    mysqli_stmt_bind_param($stmt, 'i', $idPengajuan);
-    mysqli_stmt_execute($stmt);
-
-    $result = mysqli_stmt_get_result($stmt);
-    $pengajuanAda = mysqli_fetch_assoc($result);
-
-    mysqli_stmt_close($stmt);
-
-    if (!$pengajuanAda) {
-        kembali('error', 'Data pengajuan Video Digital tidak ditemukan.');
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | VALIDASI REVIEWER BERDASARKAN JURUSAN
-    |--------------------------------------------------------------------------
-    */
     $idReviewer = null;
     $namaReviewer = '';
     $jurusanReviewer = '';
+    $statusBaru = '';
 
+    /*
+     * Validasi reviewer jika berkas dinyatakan lengkap.
+     */
     if ($aksi === 'lengkap') {
 
         $jurusanReviewer = trim($_POST['jurusan_reviewer'] ?? '');
@@ -249,17 +248,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             kembali('error', 'Pilih akun reviewer terlebih dahulu.');
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | PASTIKAN REVIEWER SESUAI DENGAN JURUSAN PILIHAN
-        |--------------------------------------------------------------------------
-        */
         $stmt = mysqli_prepare(
             $koneksi,
-            "SELECT
-                id_reviewer,
-                nama,
-                jurusan
+            "SELECT id_reviewer, nama, jurusan
              FROM reviewer
              WHERE id_reviewer = ?
                AND jurusan = ?
@@ -288,23 +279,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$reviewer) {
             kembali(
                 'error',
-                'Reviewer tidak ditemukan, tidak aktif, atau tidak sesuai dengan jurusan yang dipilih.'
+                'Reviewer tidak ditemukan, tidak aktif, atau jurusannya tidak sesuai.'
             );
         }
 
         $namaReviewer = $reviewer['nama'];
         $statusBaru = 'diterima';
-        $catatan = '';
 
     } else {
-
-        /*
-        |--------------------------------------------------------------------------
-        | JIKA DIKEMBALIKAN UNTUK PERBAIKAN
-        |--------------------------------------------------------------------------
-        | Penugasan reviewer dikosongkan.
-        |--------------------------------------------------------------------------
-        */
         $idReviewer = null;
         $statusBaru = 'revisi';
     }
@@ -314,14 +296,86 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ?? 'Admin P4M';
 
     /*
-    |--------------------------------------------------------------------------
-    | SIMPAN HASIL VERIFIKASI
-    |--------------------------------------------------------------------------
-    */
+     * Transaksi dan penguncian data pengajuan.
+     * Pemeriksaan ulang status dilakukan di server.
+     */
     mysqli_begin_transaction($koneksi);
 
     try {
 
+        /*
+         * Kunci baris pengajuan agar dua proses verifikasi
+         * tidak berjalan bersamaan.
+         */
+        $stmt = mysqli_prepare(
+            $koneksi,
+            "SELECT id_pengajuan
+             FROM pengajuan_video_digital
+             WHERE id_pengajuan = ?
+             LIMIT 1
+             FOR UPDATE"
+        );
+
+        if (!$stmt) {
+            throw new Exception(mysqli_error($koneksi));
+        }
+
+        mysqli_stmt_bind_param($stmt, 'i', $idPengajuan);
+        mysqli_stmt_execute($stmt);
+
+        $result = mysqli_stmt_get_result($stmt);
+        $pengajuanAda = mysqli_fetch_assoc($result);
+
+        mysqli_stmt_close($stmt);
+
+        if (!$pengajuanAda) {
+            throw new Exception('Data pengajuan Video Digital tidak ditemukan.');
+        }
+
+        /*
+         * CEK STATUS VERIFIKASI TERAKHIR.
+         * Jika sudah revisi atau diterima, proses dihentikan.
+         */
+        $stmt = mysqli_prepare(
+            $koneksi,
+            "SELECT status_verifikasi
+             FROM verifikasi_video_digital
+             WHERE id_pengajuan = ?
+             LIMIT 1
+             FOR UPDATE"
+        );
+
+        if (!$stmt) {
+            throw new Exception(mysqli_error($koneksi));
+        }
+
+        mysqli_stmt_bind_param($stmt, 'i', $idPengajuan);
+        mysqli_stmt_execute($stmt);
+
+        $result = mysqli_stmt_get_result($stmt);
+        $verifikasiLama = mysqli_fetch_assoc($result);
+
+        mysqli_stmt_close($stmt);
+
+        if (
+            $verifikasiLama &&
+            in_array(
+                $verifikasiLama['status_verifikasi'],
+                ['revisi', 'diterima'],
+                true
+            )
+        ) {
+            mysqli_rollback($koneksi);
+
+            kembali(
+                'error',
+                'Pengajuan ini sudah memiliki keputusan verifikasi dan tidak dapat diubah lagi.'
+            );
+        }
+
+        /*
+         * SIMPAN HASIL VERIFIKASI
+         */
         $sql = "
             INSERT INTO verifikasi_video_digital
             (
@@ -369,34 +423,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($aksi === 'lengkap') {
             kembali(
                 'success',
-                'Berkas Video Digital berhasil dinyatakan lengkap dan ditugaskan kepada ' .
+                'Berkas berhasil dinyatakan lengkap dan ditugaskan kepada ' .
                 $namaReviewer . ' dari jurusan ' . $jurusanReviewer . '.'
             );
         }
 
         kembali(
             'success',
-            'Pengajuan Video Digital berhasil dikembalikan untuk perbaikan.'
+            'Pengajuan berhasil ditolak. Catatan perbaikan telah disimpan.'
         );
 
-    } catch (Throwable $e) {
+    } catch (Throwable $ex) {
 
         mysqli_rollback($koneksi);
 
-        error_log('Verifikasi Video Digital: ' . $e->getMessage());
+        error_log('Verifikasi Video Digital: ' . $ex->getMessage());
 
-        kembali(
-            'error',
-            'Gagal menyimpan verifikasi. Periksa struktur database.'
-        );
+        if (str_contains($ex->getMessage(), 'tidak ditemukan')) {
+            kembali('error', $ex->getMessage());
+        }
+
+        kembali('error', 'Gagal menyimpan hasil verifikasi.');
     }
 }
 
-/*
-|--------------------------------------------------------------------------
-| PENCARIAN DAN PENGAMBILAN DATA
-|--------------------------------------------------------------------------
-*/
+/* =========================================================
+   PENCARIAN DAN DATA PENGAJUAN
+========================================================= */
 $keyword = trim($_GET['cari'] ?? '');
 
 $sql = "
@@ -405,16 +458,11 @@ $sql = "
         p.nama_pengusul,
         p.nidn_pengusul,
         p.mata_kuliah,
-
         p.lampiran_c_json,
         p.proposal_d_json,
-        p.anggota_json,
         p.produk_json,
-        p.tte_json,
-
         p.file_lampiran_c,
         p.file_lampiran_d,
-
         p.status_pengajuan,
         p.catatan_admin AS catatan_pengajuan,
         p.tanggal_pengajuan,
@@ -456,14 +504,7 @@ if ($keyword !== '') {
 
     $cari = '%' . $keyword . '%';
 
-    $params = [
-        $cari,
-        $cari,
-        $cari,
-        $cari,
-        $cari
-    ];
-
+    $params = [$cari, $cari, $cari, $cari, $cari];
     $types = 'sssss';
 }
 
@@ -487,37 +528,34 @@ if (!mysqli_stmt_execute($stmt)) {
 }
 
 $result = mysqli_stmt_get_result($stmt);
-
 $data = [];
 
 while ($row = mysqli_fetch_assoc($result)) {
 
-    $row['status_verifikasi'] =
-        $row['status_verifikasi'] ?? 'menunggu';
+    $row['status_verifikasi'] = $row['status_verifikasi'] ?? 'menunggu';
 
-    $row['lampiran_c'] = decodeJson($row['lampiran_c_json']);
     $row['proposal_d'] = decodeJson($row['proposal_d_json']);
-    $row['anggota'] = decodeJson($row['anggota_json']);
     $row['produk'] = decodeJson($row['produk_json']);
-    $row['tte'] = decodeJson($row['tte_json']);
+
+    $row['link_video'] = cariLinkVideo(
+        $row['proposal_d'],
+        $row['produk']
+    );
 
     $data[] = $row;
 }
 
 mysqli_stmt_close($stmt);
 
-/*
-|--------------------------------------------------------------------------
-| STATISTIK
-|--------------------------------------------------------------------------
-*/
+/* =========================================================
+   STATISTIK
+========================================================= */
 $total = count($data);
 $menunggu = 0;
 $lengkap = 0;
 $perbaikan = 0;
 
 foreach ($data as $item) {
-
     if ($item['status_verifikasi'] === 'menunggu') {
         $menunggu++;
     } elseif ($item['status_verifikasi'] === 'diterima') {
@@ -527,240 +565,691 @@ foreach ($data as $item) {
     }
 }
 
-/*
-|--------------------------------------------------------------------------
-| HEADER
-|--------------------------------------------------------------------------
-*/
 include 'header.php';
 ?>
 
 <style>
-.verification-card {
-    border: 1px solid #e8edf4;
-    border-radius: 14px;
-    box-shadow: 0 5px 22px rgba(16,24,40,.045);
+.video-page {
+    color: #344054;
 }
 
-.stat-number {
-    font-size: 27px;
+.video-page .page-heading h4 {
+    color: #1d2939;
     font-weight: 700;
-    line-height: 1.2;
-    margin: 5px 0;
+    letter-spacing: -.3px;
 }
 
-.status-badge {
-    display: inline-block;
-    padding: 6px 11px;
-    border-radius: 20px;
+.video-page .page-heading p {
+    color: #98a2b3;
+    font-size: 13px;
+}
+
+.video-page .page-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    background: #eff8ff;
+    color: #175cd3;
+    border: 1px solid #d1e9ff;
+    border-radius: 9px;
     font-size: 12px;
     font-weight: 600;
-    white-space: nowrap;
 }
 
-.status-waiting {
-    background: #fff3cd;
-    color: #856404;
+.video-page .verification-card {
+    background: #fff;
+    border: 1px solid #eaecf0;
+    border-radius: 13px;
+    box-shadow: 0 2px 8px rgba(16,24,40,.035);
 }
 
-.status-complete {
-    background: #d1e7dd;
-    color: #0f5132;
+.video-page .stat-card {
+    min-height: 125px;
+    padding: 19px;
+    transition: .2s;
 }
 
-.status-revision {
-    background: #f8d7da;
-    color: #842029;
+.video-page .stat-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 7px 18px rgba(16,24,40,.07);
 }
 
-.file-item {
-    background: #f8f9fa;
-    padding: 13px;
-    border-radius: 8px;
-    margin-bottom: 9px;
+.video-page .stat-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
 }
 
-.file-item a {
-    text-decoration: none;
+.video-page .stat-label {
+    color: #667085;
+    font-size: 12px;
 }
 
-.file-item a:hover {
-    text-decoration: underline;
+.video-page .stat-number {
+    margin-top: 10px;
+    font-size: 29px;
+    font-weight: 750;
+    line-height: 1;
 }
 
-.verification-card .card-body {
+.video-page .stat-caption {
+    display: block;
+    margin-top: 9px;
+    color: #98a2b3;
+    font-size: 11px;
+}
+
+.video-page .stat-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 39px;
+    height: 39px;
+    border-radius: 11px;
+}
+
+.video-page .icon-blue { color:#175cd3;background:#eff8ff; }
+.video-page .icon-yellow { color:#b54708;background:#fffaeb; }
+.video-page .icon-green { color:#027a48;background:#ecfdf3; }
+.video-page .icon-red { color:#b42318;background:#fef3f2; }
+
+.video-page .blue { color:#175cd3; }
+.video-page .yellow { color:#b54708; }
+.video-page .green { color:#027a48; }
+.video-page .red { color:#b42318; }
+
+.video-page .table-card {
+    overflow: hidden;
+}
+
+.video-page .table-card .card-body {
     padding: 22px;
 }
 
-.table td {
-    vertical-align: middle;
+.video-page .table-heading h5 {
+    color: #1d2939;
+    font-size: 16px;
+    font-weight: 700;
 }
 
-.video-title {
-    font-weight: 600;
-    color: #344054;
-}
-
-.modal-content {
-    border: none;
-    border-radius: 12px;
-}
-
-.video-preview {
-    width: 100%;
-    max-height: 360px;
-    background: #111;
-    border-radius: 10px;
-}
-
-.detail-box {
-    background: #f8f9fa;
-    padding: 12px;
-    border-radius: 8px;
-    height: 100%;
-}
-
-.detail-label {
+.video-page .table-heading p {
+    color: #98a2b3;
     font-size: 12px;
-    color: #6c757d;
-    margin-bottom: 4px;
 }
 
-.reviewer-assignment {
-    padding: 16px;
-    background: #f3f8ff;
-    border: 1px solid #dceaff;
-    border-radius: 10px;
+.video-page .search-form {
+    min-width: 280px;
 }
 
-.reviewer-assignment .form-select {
-    min-height: 44px;
-    border-color: #cbd8e8;
+.video-page .search-form .form-control {
+    min-height: 40px;
+    border-radius: 8px;
+    font-size: 13px;
+    box-shadow: none;
 }
 
-.table thead th {
-    color: #475467;
-    font-size: .78rem;
+.video-page .table thead th {
+    padding: 13px 12px;
+    background: #f9fafb;
+    color: #667085;
+    border-bottom: 1px solid #eaecf0;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .4px;
     text-transform: uppercase;
-    letter-spacing: .035em;
     white-space: nowrap;
 }
 
-.reviewer-assignment .form-label {
-    color: #344054;
+.video-page .table tbody td {
+    padding: 15px 12px;
+    color: #475467;
+    border-color: #f0f1f3;
+    font-size: 12px;
+    vertical-align: middle;
 }
 
-.reviewer-assignment .reviewer-help {
+.video-page .table tbody tr:hover {
+    background: #f9fafb;
+}
+
+.video-page .video-title {
+    max-width: 220px;
+    color: #344054;
+    font-weight: 600;
+}
+
+.video-page .status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    border-radius: 20px;
+    font-size: 10px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.video-page .status-badge::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.video-page .status-waiting { color:#b54708;background:#fffaeb; }
+.video-page .status-complete { color:#027a48;background:#ecfdf3; }
+.video-page .status-revision { color:#b42318;background:#fef3f2; }
+
+.video-page .reviewer-name {
+    color: #344054;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.video-page .reviewer-major {
+    display: block;
+    margin-top: 3px;
+    color: #98a2b3;
+    font-size: 10px;
+}
+
+.video-page .btn-check-detail {
+    padding: 7px 11px;
+    border-radius: 7px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.video-page .table-footer {
+    padding-top: 15px;
+    color: #98a2b3;
+    font-size: 11px;
+}
+
+.video-page .empty-state {
+    padding: 45px 15px !important;
+    text-align: center;
+    color: #98a2b3 !important;
+}
+
+.video-page .empty-state i {
+    display: block;
+    margin-bottom: 12px;
+    color: #d0d5dd;
+    font-size: 32px;
+}
+
+/* MODAL */
+.video-page .modal-content {
+    overflow: hidden;
+    border: 0;
+    border-radius: 15px;
+    box-shadow: 0 20px 60px rgba(16,24,40,.18);
+}
+
+.video-page .modal-header {
+    padding: 20px 24px;
+    border-bottom: 1px solid #eaecf0;
+}
+
+.video-page .modal-title {
+    color: #101828;
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.video-page .modal-subtitle {
+    display: block;
+    margin-top: 4px;
+    color: #98a2b3;
+    font-size: 11px;
+}
+
+.video-page .modal-body {
+    padding: 24px;
+}
+
+.video-page .detail-section {
+    margin-bottom: 22px;
+}
+
+.video-page .section-heading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 15px;
+    color: #344054;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.video-page .section-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    color: #175cd3;
+    background: #eff8ff;
+    border-radius: 9px;
+}
+
+.video-page .detail-box {
+    height: 100%;
+    padding: 14px 15px;
+    background: #f9fafb;
+    border: 1px solid #f0f1f3;
+    border-radius: 9px;
+    overflow-wrap: anywhere;
+}
+
+.video-page .detail-label {
+    margin-bottom: 6px;
+    color: #98a2b3;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .35px;
+}
+
+.video-page .detail-value {
+    color: #344054;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.6;
+}
+
+.video-page .section-divider {
+    margin: 22px 0;
+    border-color: #eaecf0;
+    opacity: 1;
+}
+
+.video-page .file-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 15px;
+    margin-bottom: 9px;
+    background: #fff;
+    border: 1px solid #eaecf0;
+    border-radius: 9px;
+}
+
+.video-page .file-info {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+}
+
+.video-page .file-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    color: #d92d20;
+    background: #fef3f2;
+    border-radius: 9px;
+}
+
+.video-page .file-name {
+    color: #344054;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.video-page .file-description {
+    display: block;
+    margin-top: 3px;
+    color: #98a2b3;
+    font-size: 10px;
+}
+
+.video-page .video-link-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 15px;
+    background: #f0f9ff;
+    border: 1px solid #d1e9ff;
+    border-radius: 10px;
+}
+
+.video-page .video-link-box a.video-url {
+    color: #175cd3;
+    font-size: 12px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    text-decoration: none;
+}
+
+.video-page .video-link-box a.video-url:hover {
+    text-decoration: underline;
+}
+
+/* FORM VERIFIKASI */
+.video-page .verification-form-box {
+    padding: 20px;
+    background: #fff;
+    border: 1px solid #eaecf0;
+    border-radius: 12px;
+}
+
+.video-page .decision-title {
+    margin-bottom: 12px;
+    color: #344054;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+/* Kotak pilihan seperti screenshot */
+.video-page .decision-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+    margin-bottom: 20px;
+}
+
+.video-page .decision-option {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-height: 82px;
+    padding: 15px;
+    margin: 0;
+    background: #fff;
+    border: 1px solid #d0d5dd;
+    border-radius: 11px;
+    cursor: pointer;
+    transition: .18s ease;
+}
+
+.video-page .decision-option:hover {
+    background: #fcfcfd;
+    border-color: #98a2b3;
+}
+
+.video-page .decision-option input[type="radio"] {
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+    margin: 4px 0 0;
+    accent-color: #667085;
+    cursor: pointer;
+}
+
+.video-page .decision-option .option-content {
+    min-width: 0;
+}
+
+.video-page .decision-option .option-title {
+    display: block;
+    margin-bottom: 7px;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.video-page .decision-option .option-description {
+    display: block;
+    color: #667085;
+    font-size: 11px;
+    line-height: 1.5;
+    font-weight: 400;
+}
+
+.video-page .decision-option.option-complete .option-title {
+    color: #27845e;
+}
+
+.video-page .decision-option.option-reject .option-title {
+    color: #d04455;
+}
+
+.video-page .decision-option.option-complete:has(input:checked) {
+    background: #f6fef9;
+    border-color: #75d6a5;
+    box-shadow: 0 0 0 2px rgba(39,132,94,.07);
+}
+
+.video-page .decision-option.option-reject:has(input:checked) {
+    background: #fff8f7;
+    border-color: #fda29b;
+    box-shadow: 0 0 0 2px rgba(208,68,85,.06);
+}
+
+.video-page .note-textarea {
+    min-height: 105px;
+    border-color: #d0d5dd;
+    border-radius: 8px;
+    font-size: 12px;
+    box-shadow: none;
+    resize: vertical;
+}
+
+.video-page .note-textarea:focus,
+.video-page .reviewer-assignment .form-select:focus {
+    border-color: #84caff;
+    box-shadow: 0 0 0 3px rgba(46,144,250,.1);
+}
+
+.video-page .reviewer-assignment {
+    display: none;
+    margin-top: 20px;
+    padding: 18px;
+    background: #f8fbff;
+    border: 1px solid #dbeafe;
+    border-radius: 10px;
+}
+
+.video-page .reviewer-assignment .form-label {
+    color: #344054;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.video-page .reviewer-assignment .form-select {
+    min-height: 43px;
+    border-color: #d0d5dd;
+    border-radius: 8px;
+    font-size: 12px;
+    box-shadow: none;
+}
+
+.video-page .reviewer-help {
     display: block;
     margin-top: 7px;
-    font-size: 12px;
-    color: #667085;
+    color: #98a2b3;
+    font-size: 10px;
 }
 
-@media (max-width: 768px) {
-    .verification-card .card-body {
-        padding: 16px;
+.video-page .btn-simpan-verifikasi {
+    min-height: 41px;
+    padding: 9px 17px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.video-page .btn-simpan-verifikasi:disabled {
+    opacity: .55;
+    cursor: not-allowed;
+}
+
+/* HASIL VERIFIKASI YANG SUDAH TERKUNCI */
+.video-page .locked-result {
+    padding: 19px;
+    border-radius: 11px;
+}
+
+.video-page .locked-result.locked-complete {
+    background: #f6fef9;
+    border: 1px solid #abefc6;
+}
+
+.video-page .locked-result.locked-revision {
+    background: #fff8f7;
+    border: 1px solid #fecdca;
+}
+
+.video-page .locked-result .locked-title {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-bottom: 8px;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.video-page .locked-complete .locked-title {
+    color: #027a48;
+}
+
+.video-page .locked-revision .locked-title {
+    color: #b42318;
+}
+
+.video-page .locked-result p {
+    margin-bottom: 0;
+    color: #667085;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.video-page .locked-note {
+    margin-top: 13px;
+    padding: 12px;
+    background: rgba(255,255,255,.75);
+    border: 1px solid rgba(208,213,221,.7);
+    border-radius: 8px;
+    color: #475467;
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+}
+
+.video-page .modal-footer {
+    padding: 14px 24px;
+    background: #f9fafb;
+    border-top: 1px solid #eaecf0;
+}
+
+@media(max-width:768px) {
+    .video-page .table-card .card-body {
+        padding: 15px;
+    }
+
+    .video-page .modal-body {
+        padding: 17px;
+    }
+
+    .video-page .search-form {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .video-page .file-item,
+    .video-page .video-link-box {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .video-page .decision-options {
+        grid-template-columns: 1fr;
     }
 }
 </style>
 
-<div class="container-fluid pt-4 px-4">
+<div class="container-fluid pt-4 px-4 video-page">
 
-    <!-- JUDUL -->
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4">
-
+    <!-- HEADER -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 page-heading">
         <div>
             <h4 class="mb-1">Verifikasi Berkas Video Digital</h4>
-
-            <p class="text-muted mb-0">
-                Pemeriksaan kelengkapan dokumen dan file pengajuan Video Digital.
+            <p class="mb-0">
+                Pemeriksaan pengajuan dan kelengkapan dokumen Video Digital.
             </p>
         </div>
 
-        <span class="badge bg-info text-dark p-2">
-            <i class="fa fa-video me-1"></i>
-            Video Digital
-        </span>
-
-    </div>
-
-    <!-- NOTIFIKASI -->
-    <?php if (isset($_GET['status'], $_GET['pesan'])): ?>
-
-        <div class="alert alert-<?= $_GET['status'] === 'success' ? 'success' : 'danger' ?> alert-dismissible fade show">
-
-            <?= e($_GET['pesan']) ?>
-
-            <button
-                type="button"
-                class="btn-close"
-                data-bs-dismiss="alert"
-            ></button>
-
+        <div class="page-tag">
+            <i class="fa fa-video"></i>
+            Program Video Digital
         </div>
-
-    <?php endif; ?>
+    </div>
 
     <!-- STATISTIK -->
     <div class="row g-3 mb-4">
 
-        <div class="col-md-3">
-            <div class="card verification-card p-3">
-                <div class="text-muted small">Total Pengajuan</div>
-                <div class="stat-number"><?= $total ?></div>
-                <small class="text-muted">Seluruh pengajuan</small>
+        <div class="col-xl-3 col-md-6">
+            <div class="verification-card stat-card">
+                <div class="stat-top">
+                    <span class="stat-label">Total Pengajuan</span>
+                    <span class="stat-icon icon-blue"><i class="fa fa-folder-open"></i></span>
+                </div>
+                <div class="stat-number blue"><?= $total ?></div>
+                <span class="stat-caption">Seluruh pengajuan Video Digital</span>
             </div>
         </div>
 
-        <div class="col-md-3">
-            <div class="card verification-card p-3">
-                <div class="text-muted small">Menunggu Pemeriksaan</div>
-                <div class="stat-number text-warning"><?= $menunggu ?></div>
-                <small class="text-muted">Belum diperiksa</small>
+        <div class="col-xl-3 col-md-6">
+            <div class="verification-card stat-card">
+                <div class="stat-top">
+                    <span class="stat-label">Menunggu Pemeriksaan</span>
+                    <span class="stat-icon icon-yellow"><i class="fa fa-clock"></i></span>
+                </div>
+                <div class="stat-number yellow"><?= $menunggu ?></div>
+                <span class="stat-caption">Belum diperiksa admin</span>
             </div>
         </div>
 
-        <div class="col-md-3">
-            <div class="card verification-card p-3">
-                <div class="text-muted small">Berkas Lengkap</div>
-                <div class="stat-number text-success"><?= $lengkap ?></div>
-                <small class="text-muted">Sudah ditugaskan ke reviewer</small>
+        <div class="col-xl-3 col-md-6">
+            <div class="verification-card stat-card">
+                <div class="stat-top">
+                    <span class="stat-label">Berkas Lengkap</span>
+                    <span class="stat-icon icon-green"><i class="fa fa-check-circle"></i></span>
+                </div>
+                <div class="stat-number green"><?= $lengkap ?></div>
+                <span class="stat-caption">Diteruskan kepada reviewer</span>
             </div>
         </div>
 
-        <div class="col-md-3">
-            <div class="card verification-card p-3">
-                <div class="text-muted small">Perlu Perbaikan</div>
-                <div class="stat-number text-danger"><?= $perbaikan ?></div>
-                <small class="text-muted">Menunggu perbaikan</small>
+        <div class="col-xl-3 col-md-6">
+            <div class="verification-card stat-card">
+                <div class="stat-top">
+                    <span class="stat-label">Ditolak / Perbaikan</span>
+                    <span class="stat-icon icon-red"><i class="fa fa-rotate-left"></i></span>
+                </div>
+                <div class="stat-number red"><?= $perbaikan ?></div>
+                <span class="stat-caption">Memerlukan perbaikan dosen</span>
             </div>
         </div>
 
     </div>
 
-    <!-- TABEL PENGAJUAN -->
-    <div class="card verification-card">
-
+    <!-- TABEL -->
+    <div class="verification-card table-card">
         <div class="card-body">
 
-            <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
 
-                <div>
+                <div class="table-heading">
                     <h5 class="mb-1">Daftar Pengajuan Video Digital</h5>
-
-                    <small class="text-muted">
-                        Periksa dokumen dan file video yang dikirimkan dosen.
-                    </small>
+                    <p class="mb-0">
+                        Pilih pengajuan untuk melihat detail dan hasil verifikasi.
+                    </p>
                 </div>
 
-                <form method="GET" class="d-flex gap-2 mt-2">
-
+                <form method="GET" class="search-form d-flex gap-2">
                     <input
                         type="text"
                         name="cari"
                         class="form-control"
-                        style="max-width:280px"
-                        placeholder="Cari judul, dosen, atau NIDN..."
+                        placeholder="Cari dosen, NIDN, atau topik..."
                         value="<?= e($keyword) ?>"
                     >
 
@@ -770,22 +1259,19 @@ include 'header.php';
 
                     <?php if ($keyword !== ''): ?>
                         <a href="verifikasi_video.php" class="btn btn-light border">
-                            Reset
+                            <i class="fa fa-times"></i>
                         </a>
                     <?php endif; ?>
-
                 </form>
 
             </div>
 
             <div class="table-responsive">
-
                 <table class="table table-hover align-middle">
 
-                    <thead class="table-light">
+                    <thead>
                         <tr>
                             <th>No.</th>
-                            <th>ID Pengajuan</th>
                             <th>Judul Video / Topik</th>
                             <th>Nama Dosen</th>
                             <th>Mata Kuliah</th>
@@ -801,9 +1287,14 @@ include 'header.php';
                     <?php if (empty($data)): ?>
 
                         <tr>
-                            <td colspan="9" class="text-center text-muted py-4">
-                                <i class="fa fa-folder-open fs-2 d-block mb-2"></i>
-                                Belum ada pengajuan Video Digital.
+                            <td colspan="8" class="empty-state">
+                                <i class="fa fa-folder-open"></i>
+                                <strong class="d-block text-secondary mb-1">
+                                    Belum ada pengajuan
+                                </strong>
+                                <span>
+                                    Data pengajuan Video Digital akan ditampilkan di sini.
+                                </span>
                             </td>
                         </tr>
 
@@ -824,18 +1315,18 @@ include 'header.php';
                             ?>
 
                             <tr>
-
                                 <td><?= $i + 1 ?></td>
 
-                                <td>#<?= e($item['id_pengajuan']) ?></td>
-
                                 <td>
-                                    <div class="video-title">
-                                        <?= e($judul) ?>
-                                    </div>
+                                    <div class="video-title"><?= e($judul) ?></div>
                                 </td>
 
-                                <td><?= e($item['nama_pengusul']) ?></td>
+                                <td>
+                                    <strong><?= e($item['nama_pengusul']) ?></strong>
+                                    <small class="d-block text-muted mt-1">
+                                        <?= e($item['nidn_pengusul']) ?>
+                                    </small>
+                                </td>
 
                                 <td><?= e($item['mata_kuliah']) ?></td>
 
@@ -853,34 +1344,28 @@ include 'header.php';
 
                                 <td>
                                     <?php if (!empty($item['nama_reviewer'])): ?>
-
-                                        <strong><?= e($item['nama_reviewer']) ?></strong>
-                                        <br>
-                                        <small class="text-muted">
-                                            <?= e($item['jurusan_reviewer']) ?>
-                                        </small>
-
-                                    <?php else: ?>
-
-                                        <span class="text-muted small">
-                                            Belum ditentukan
+                                        <span class="reviewer-name">
+                                            <?= e($item['nama_reviewer']) ?>
                                         </span>
-
+                                        <span class="reviewer-major">
+                                            <?= e($item['jurusan_reviewer']) ?>
+                                        </span>
+                                    <?php else: ?>
+                                        <span class="text-muted">Belum ditentukan</span>
                                     <?php endif; ?>
                                 </td>
 
                                 <td>
                                     <button
                                         type="button"
-                                        class="btn btn-sm btn-primary"
+                                        class="btn btn-primary btn-check-detail"
                                         data-bs-toggle="modal"
                                         data-bs-target="#detailVideo<?= (int)$item['id_pengajuan'] ?>"
                                     >
                                         <i class="fa fa-eye me-1"></i>
-                                        Periksa
+                                        Detail
                                     </button>
                                 </td>
-
                             </tr>
 
                         <?php endforeach; ?>
@@ -888,61 +1373,49 @@ include 'header.php';
                     <?php endif; ?>
 
                     </tbody>
-
                 </table>
-
             </div>
 
-            <div class="d-flex justify-content-between flex-wrap gap-2 mt-3">
-
-                <small class="text-muted">
-                    Menampilkan <?= count($data) ?> pengajuan.
-                </small>
-
-                <small class="text-muted">
-                    P4M Politeknik Negeri Batam
-                </small>
-
+            <div class="d-flex justify-content-between flex-wrap gap-2 table-footer">
+                <span>Menampilkan <?= count($data) ?> pengajuan.</span>
+                <span>P4M Politeknik Negeri Batam</span>
             </div>
 
         </div>
-
     </div>
-
 </div>
 
-<!-- ================================================== -->
-<!-- MODAL DETAIL PENGAJUAN VIDEO -->
-<!-- ================================================== -->
-
+<!-- ==================================================
+     MODAL DETAIL PENGAJUAN
+================================================== -->
 <?php foreach ($data as $item): ?>
 
 <?php
 $id = (int)$item['id_pengajuan'];
 
-$lampiranC = $item['lampiran_c'];
 $proposalD = $item['proposal_d'];
-$anggota = $item['anggota'];
-$produk = $item['produk'];
-$tte = $item['tte'];
 
 $judul = $proposalD['d_topik']
     ?? $proposalD['d_judul']
     ?? $proposalD['d_nama_video']
     ?? 'Belum diisi';
 
-$bolehVerifikasi = in_array(
-    $item['status_verifikasi'],
-    ['menunggu', 'revisi', 'diterima'],
+$linkVideo = $item['link_video'];
+
+$statusVerifikasi = $item['status_verifikasi'];
+
+/*
+ * HANYA MENUNGGU YANG BISA DIVERIFIKASI.
+ * Revisi dan diterima dianggap keputusan final.
+ */
+$bolehVerifikasi = ($statusVerifikasi === 'menunggu');
+
+$jurusanReviewerTerpilih = trim($item['jurusan_reviewer'] ?? '');
+
+$hasilSudahDitetapkan = in_array(
+    $statusVerifikasi,
+    ['revisi', 'diterima'],
     true
-);
-
-$catatanTampil = $item['catatan_admin']
-    ?? $item['catatan_pengajuan']
-    ?? '';
-
-$jurusanReviewerTerpilih = trim(
-    $item['jurusan_reviewer'] ?? ''
 );
 ?>
 
@@ -952,21 +1425,20 @@ $jurusanReviewerTerpilih = trim(
     tabindex="-1"
     aria-hidden="true"
 >
-
     <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
 
         <div class="modal-content">
 
             <div class="modal-header">
-
                 <div>
-                    <h5 class="modal-title fw-bold">
-                        Pemeriksaan Berkas Video Digital
+                    <h5 class="modal-title">
+                        <i class="fa fa-file-video text-primary me-2"></i>
+                        Detail Pengajuan Video Digital
                     </h5>
 
-                    <small class="text-muted">
-                        ID Pengajuan #<?= $id ?>
-                    </small>
+                    <span class="modal-subtitle">
+                        Periksa informasi dan berkas yang dikirimkan dosen.
+                    </span>
                 </div>
 
                 <button
@@ -974,382 +1446,205 @@ $jurusanReviewerTerpilih = trim(
                     class="btn-close"
                     data-bs-dismiss="modal"
                 ></button>
-
             </div>
 
             <div class="modal-body">
 
-                <!-- INFORMASI PENGUSUL -->
-                <h6 class="fw-bold mb-3">Informasi Pengusul</h6>
+                <!-- INFORMASI PENGAJUAN -->
+                <div class="detail-section">
 
-                <div class="row g-3 mb-4">
-
-                    <div class="col-md-6">
-                        <div class="detail-box">
-                            <div class="detail-label">Nama Dosen</div>
-                            <strong><?= e($item['nama_pengusul']) ?></strong>
-                        </div>
+                    <div class="section-heading">
+                        <span class="section-icon">
+                            <i class="fa fa-file-alt"></i>
+                        </span>
+                        Informasi Pengajuan
                     </div>
 
-                    <div class="col-md-6">
-                        <div class="detail-box">
-                            <div class="detail-label">NIDN/NIDK/NIP/NIK</div>
-                            <strong><?= e($item['nidn_pengusul']) ?></strong>
-                        </div>
-                    </div>
-
-                    <div class="col-md-6">
-                        <div class="detail-box">
-                            <div class="detail-label">Mata Kuliah</div>
-                            <strong><?= e($item['mata_kuliah']) ?></strong>
-                        </div>
-                    </div>
-
-                    <div class="col-md-6">
-                        <div class="detail-box">
-                            <div class="detail-label">Tanggal Pengajuan</div>
-                            <strong><?= e($item['tanggal_pengajuan']) ?></strong>
-                        </div>
-                    </div>
-
-                    <div class="col-md-12">
-                        <div class="detail-box">
-                            <div class="detail-label">Topik / Judul Video</div>
-                            <strong><?= e($judul) ?></strong>
-                        </div>
-                    </div>
-
-                </div>
-
-                <hr>
-
-                <!-- LAMPIRAN C -->
-                <h6 class="fw-bold mb-3">Data Lampiran C</h6>
-
-                <?php
-                $fieldC = [
-                    'c_nama' => 'Nama Lengkap',
-                    'c_gelar' => 'Gelar Akademik',
-                    'c_nidn' => 'NIDN',
-                    'c_matkul' => 'Mata Kuliah',
-                    'c_bidang' => 'Bidang Keahlian',
-                    'c_jurusan' => 'Jurusan'
-                ];
-                ?>
-
-                <div class="row g-3 mb-4">
-
-                    <?php foreach ($fieldC as $key => $label): ?>
-
-                        <?php if (!empty($lampiranC[$key])): ?>
-
-                            <div class="col-md-6">
-                                <div class="detail-box">
-                                    <div class="detail-label"><?= e($label) ?></div>
-                                    <strong><?= e($lampiranC[$key]) ?></strong>
-                                </div>
-                            </div>
-
-                        <?php endif; ?>
-
-                    <?php endforeach; ?>
-
-                </div>
-
-                <hr>
-
-                <!-- PROPOSAL D -->
-                <h6 class="fw-bold mb-3">Data Proposal Lampiran D</h6>
-
-                <?php
-                $fieldD = [
-                    'd_nama' => 'Nama Pengusul',
-                    'd_gelar' => 'Gelar Akademik',
-                    'd_nidn' => 'NIDN',
-                    'd_alamat' => 'Alamat',
-                    'd_email' => 'Email',
-                    'd_prodi' => 'Program Studi',
-                    'd_matkul' => 'Mata Kuliah',
-                    'd_topik' => 'Topik Video',
-                    'd_pendahuluan' => 'Pendahuluan',
-                    'd_tujuan' => 'Tujuan',
-                    'd_konsep' => 'Konsep Video',
-                    'd_mekanisme' => 'Mekanisme Produksi',
-                    'd_lain' => 'Keterangan Lain',
-                    'd_penutup' => 'Penutup',
-                    'd_link_rps' => 'Link RPS'
-                ];
-                ?>
-
-                <div class="row g-3 mb-4">
-
-                    <?php foreach ($fieldD as $key => $label): ?>
-
-                        <?php if (!empty($proposalD[$key])): ?>
-
-                            <div class="col-md-6">
-                                <div class="detail-box">
-                                    <div class="detail-label"><?= e($label) ?></div>
-
-                                    <div style="white-space:pre-wrap; overflow-wrap:anywhere;">
-                                        <?= e($proposalD[$key]) ?>
-                                    </div>
-                                </div>
-                            </div>
-
-                        <?php endif; ?>
-
-                    <?php endforeach; ?>
-
-                </div>
-
-                <hr>
-
-                <!-- ANGGOTA -->
-                <h6 class="fw-bold mb-3">Data Anggota</h6>
-
-                <?php if (!empty($anggota)): ?>
-
-                    <div class="table-responsive mb-4">
-
-                        <table class="table table-bordered align-middle">
-
-                            <thead class="table-light">
-                                <tr>
-                                    <th>No.</th>
-                                    <th>Nama Anggota</th>
-                                    <th>NIDN</th>
-                                    <th>Jurusan</th>
-                                </tr>
-                            </thead>
-
-                            <tbody>
-
-                                <?php foreach ($anggota as $index => $anggotaItem): ?>
-
-                                    <tr>
-                                        <td><?= $index + 1 ?></td>
-                                        <td><?= e($anggotaItem['nama'] ?? '-') ?></td>
-                                        <td><?= e($anggotaItem['nidn'] ?? '-') ?></td>
-                                        <td><?= e($anggotaItem['jurusan'] ?? '-') ?></td>
-                                    </tr>
-
-                                <?php endforeach; ?>
-
-                            </tbody>
-
-                        </table>
-
-                    </div>
-
-                <?php else: ?>
-
-                    <p class="text-muted">Tidak ada data anggota.</p>
-
-                <?php endif; ?>
-
-                <hr>
-
-                <!-- PRODUK -->
-                <h6 class="fw-bold mb-3">Data Produk Video</h6>
-
-                <?php if (!empty($produk)): ?>
-
-                    <div class="table-responsive mb-4">
-
-                        <table class="table table-bordered align-middle">
-
-                            <thead class="table-light">
-                                <tr>
-                                    <th>No.</th>
-                                    <th>Judul Produk</th>
-                                    <th>Jumlah</th>
-                                    <th>Tipe</th>
-                                    <th>Semester</th>
-                                </tr>
-                            </thead>
-
-                            <tbody>
-
-                                <?php foreach ($produk as $index => $produkItem): ?>
-
-                                    <tr>
-                                        <td><?= $index + 1 ?></td>
-                                        <td><?= e($produkItem['judul'] ?? '-') ?></td>
-                                        <td><?= e($produkItem['jumlah'] ?? '-') ?></td>
-                                        <td><?= e($produkItem['tipe'] ?? '-') ?></td>
-                                        <td><?= e($produkItem['semester'] ?? '-') ?></td>
-                                    </tr>
-
-                                <?php endforeach; ?>
-
-                            </tbody>
-
-                        </table>
-
-                    </div>
-
-                <?php else: ?>
-
-                    <p class="text-muted">Tidak ada data produk.</p>
-
-                <?php endif; ?>
-
-                <hr>
-
-                <!-- TTE -->
-                <h6 class="fw-bold mb-3">Informasi TTE</h6>
-
-                <?php if (!empty($tte)): ?>
-
-                    <div class="row g-3 mb-4">
+                    <div class="row g-3">
 
                         <div class="col-md-6">
                             <div class="detail-box">
-                                <div class="detail-label">Nama</div>
-                                <?= e($tte['nama'] ?? '-') ?>
+                                <div class="detail-label">Nama Dosen Pengusul</div>
+                                <div class="detail-value">
+                                    <?= e($item['nama_pengusul']) ?>
+                                </div>
                             </div>
                         </div>
 
                         <div class="col-md-6">
                             <div class="detail-box">
-                                <div class="detail-label">Perihal</div>
-                                <?= e($tte['perihal'] ?? '-') ?>
+                                <div class="detail-label">NIDN/NIDK/NIP/NIK</div>
+                                <div class="detail-value">
+                                    <?= e($item['nidn_pengusul']) ?>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="detail-box">
+                                <div class="detail-label">Mata Kuliah</div>
+                                <div class="detail-value">
+                                    <?= e($item['mata_kuliah']) ?>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="detail-box">
+                                <div class="detail-label">Tanggal Pengajuan</div>
+                                <div class="detail-value">
+                                    <?= !empty($item['tanggal_pengajuan'])
+                                        ? e(date('d-m-Y H:i', strtotime($item['tanggal_pengajuan'])))
+                                        : '-' ?>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-12">
+                            <div class="detail-box">
+                                <div class="detail-label">Judul / Topik Video</div>
+                                <div class="detail-value">
+                                    <?= e($judul) ?>
+                                </div>
                             </div>
                         </div>
 
                     </div>
+                </div>
 
-                <?php else: ?>
+                <hr class="section-divider">
 
-                    <p class="text-muted">Tidak ada data TTE.</p>
+                <!-- LINK VIDEO -->
+                <div class="detail-section">
 
-                <?php endif; ?>
+                    <div class="section-heading">
+                        <span class="section-icon">
+                            <i class="fa fa-play-circle"></i>
+                        </span>
+                        Link Video
+                    </div>
 
-                <hr>
+                    <?php if ($linkVideo !== ''): ?>
 
-                <!-- FILE PDF -->
-                <h6 class="fw-bold mb-3">Dokumen Pengajuan</h6>
-
-                <?php
-                $fileVideo = [
-                    [
-                        'label' => 'Surat Pernyataan (Lampiran C)',
-                        'path' => $item['file_lampiran_c']
-                    ],
-                    [
-                        'label' => 'Proposal Video (Lampiran D)',
-                        'path' => $item['file_lampiran_d']
-                    ]
-                ];
-                ?>
-
-                <?php foreach ($fileVideo as $file): ?>
-
-                    <div class="file-item d-flex justify-content-between align-items-center flex-wrap gap-2">
-
-                        <div>
-                            <i class="fa fa-file-pdf text-danger me-2"></i>
-                            <strong><?= e($file['label']) ?></strong>
-                        </div>
-
-                        <?php if (pathVideoValid($file['path'])): ?>
+                        <div class="video-link-box">
+                            <div class="flex-grow-1">
+                                <div class="detail-label">Tautan Video Pengajuan</div>
+                                <a
+                                    href="<?= e($linkVideo) ?>"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="video-url"
+                                >
+                                    <?= e($linkVideo) ?>
+                                </a>
+                            </div>
 
                             <a
-                                href="../dosen/<?= e(str_replace('\\', '/', $file['path'])) ?>"
+                                href="<?= e($linkVideo) ?>"
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                class="btn btn-sm btn-outline-primary"
+                                class="btn btn-primary btn-sm"
                             >
-                                <i class="fa fa-eye me-1"></i>
-                                Buka PDF
+                                <i class="fa fa-external-link-alt me-1"></i>
+                                Buka Video
                             </a>
+                        </div>
 
-                        <?php else: ?>
+                    <?php else: ?>
 
-                            <span class="badge bg-danger">
-                                Berkas tidak tersedia
+                        <div class="detail-box">
+                            <span class="text-muted small">
+                                <i class="fa fa-info-circle me-1"></i>
+                                Link video belum ditemukan pada data pengajuan.
                             </span>
+                        </div>
 
-                        <?php endif; ?>
-
-                    </div>
-
-                <?php endforeach; ?>
-
-                <hr>
-
-                <!-- STATUS -->
-                <?php
-                [$statusText, $statusClass] =
-                    badgeStatusVideo($item['status_verifikasi']);
-                ?>
-
-                <div class="mb-3">
-
-                    <label class="form-label fw-bold">
-                        Status Verifikasi Admin
-                    </label>
-
-                    <div>
-                        <span class="status-badge <?= e($statusClass) ?>">
-                            <?= e($statusText) ?>
-                        </span>
-                    </div>
+                    <?php endif; ?>
 
                 </div>
 
-                <?php if ($catatanTampil !== ''): ?>
+                <hr class="section-divider">
 
-                    <div class="alert alert-warning">
+                <!-- DAFTAR BERKAS -->
+                <div class="detail-section">
 
-                        <strong>Catatan pemeriksaan sebelumnya:</strong>
+                    <div class="section-heading">
+                        <span class="section-icon">
+                            <i class="fa fa-folder-open"></i>
+                        </span>
+                        Daftar Berkas Pengajuan
+                    </div>
 
-                        <div class="mt-1">
-                            <?= nl2br(e($catatanTampil)) ?>
+                    <?php
+                    $fileVideo = [
+                        [
+                            'label' => 'Surat Pernyataan (Lampiran C)',
+                            'path' => $item['file_lampiran_c'],
+                            'description' => 'Dokumen surat pernyataan pengusul'
+                        ],
+                        [
+                            'label' => 'Proposal Video (Lampiran D)',
+                            'path' => $item['file_lampiran_d'],
+                            'description' => 'Dokumen proposal pengajuan Video Digital'
+                        ]
+                    ];
+                    ?>
+
+                    <?php foreach ($fileVideo as $file): ?>
+
+                        <div class="file-item">
+
+                            <div class="file-info">
+                                <span class="file-icon">
+                                    <i class="fa fa-file-pdf"></i>
+                                </span>
+
+                                <div>
+                                    <div class="file-name">
+                                        <?= e($file['label']) ?>
+                                    </div>
+
+                                    <span class="file-description">
+                                        <?= e($file['description']) ?>
+                                    </span>
+                                </div>
+                            </div>
+
+                            <?php if (pathVideoValid($file['path'])): ?>
+
+                                <a
+                                    href="../dosen/<?= e(str_replace('\\', '/', $file['path'])) ?>"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="btn btn-outline-primary btn-sm"
+                                >
+                                    <i class="fa fa-eye me-1"></i>
+                                    Lihat Berkas
+                                </a>
+
+                            <?php else: ?>
+
+                                <span class="badge bg-danger">
+                                    Tidak tersedia
+                                </span>
+
+                            <?php endif; ?>
+
                         </div>
 
-                    </div>
+                    <?php endforeach; ?>
 
-                <?php endif; ?>
+                </div>
 
-                <?php if (!empty($item['tanggal_verifikasi'])): ?>
+                <hr class="section-divider">
 
-                    <small class="text-muted">
-                        Terakhir diperiksa:
-                        <?= e($item['tanggal_verifikasi']) ?>
-
-                        <?php if (!empty($item['diverifikasi_oleh'])): ?>
-                            oleh <?= e($item['diverifikasi_oleh']) ?>
-                        <?php endif; ?>
-                    </small>
-
-                <?php endif; ?>
-
-                <?php if (!empty($item['nama_reviewer'])): ?>
-
-                    <div class="alert alert-info mt-3">
-
-                        <strong>Reviewer yang ditugaskan:</strong>
-                        <?= e($item['nama_reviewer']) ?>
-
-                        <br>
-
-                        <strong>Jurusan:</strong>
-                        <?= e($item['jurusan_reviewer']) ?>
-
-                    </div>
-
-                <?php endif; ?>
-
-                <hr>
-
-                <!-- FORM AKSI ADMIN -->
+                <!-- FORM JIKA BELUM DIVERIFIKASI -->
                 <?php if ($bolehVerifikasi): ?>
 
                     <form
                         method="POST"
                         action="verifikasi_video.php"
+                        class="form-verifikasi-video"
                     >
 
                         <input
@@ -1364,227 +1659,561 @@ $jurusanReviewerTerpilih = trim(
                             value="<?= $id ?>"
                         >
 
-                        <div class="reviewer-assignment mb-3">
+                        <div class="verification-form-box">
 
-                            <h6 class="fw-bold mb-3">
-                                <i class="fa fa-user-check me-1"></i>
-                                Penugasan Reviewer
-                            </h6>
+                            <div class="section-heading mb-2">
+                                <span class="section-icon">
+                                    <i class="fa fa-clipboard-check"></i>
+                                </span>
+                                Verifikasi Admin
+                            </div>
 
-                            <!-- PILIH JURUSAN -->
-                            <div class="mb-3">
+                            <p class="text-muted small mb-3">
+                                Pilih keputusan berdasarkan hasil pemeriksaan berkas.
+                            </p>
 
-                                <label
-                                    class="form-label fw-semibold"
-                                    for="jurusanVideo<?= $id ?>"
-                                >
-                                    Tentukan Jurusan Reviewer
+                            <div class="decision-title">
+                                Status Verifikasi Admin
+                            </div>
+
+                            <!-- PILIHAN RADIO SEPERTI SCREENSHOT -->
+                            <div class="decision-options">
+
+                                <label class="decision-option option-complete">
+
+                                    <input
+                                        type="radio"
+                                        name="aksi"
+                                        value="lengkap"
+                                        class="radio-keputusan"
+                                    >
+
+                                    <span class="option-content">
+                                        <span class="option-title">
+                                            Berkas Lengkap
+                                        </span>
+
+                                        <span class="option-description">
+                                            Berkas dapat diteruskan ke reviewer.
+                                        </span>
+                                    </span>
+
                                 </label>
 
-                                <select
-                                    name="jurusan_reviewer"
-                                    id="jurusanVideo<?= $id ?>"
-                                    class="form-select jurusan-reviewer"
-                                >
+                                <label class="decision-option option-reject">
 
-                                    <option value="">
-                                        -- Pilih jurusan reviewer --
-                                    </option>
+                                    <input
+                                        type="radio"
+                                        name="aksi"
+                                        value="perbaikan"
+                                        class="radio-keputusan"
+                                    >
 
-                                    <?php foreach ($daftarJurusanReviewer as $jurusan): ?>
+                                    <span class="option-content">
+                                        <span class="option-title">
+                                            Tolak Pengajuan
+                                        </span>
 
-                                        <option
-                                            value="<?= e($jurusan) ?>"
-                                            <?= $jurusanReviewerTerpilih === $jurusan ? 'selected' : '' ?>
-                                        >
-                                            <?= e($jurusan) ?>
-                                        </option>
+                                        <span class="option-description">
+                                            Pengajuan dikembalikan kepada dosen.
+                                        </span>
+                                    </span>
 
-                                    <?php endforeach; ?>
+                                </label>
 
-                                </select>
+                            </div>
 
-                                <small class="reviewer-help">
-                                    Pilih jurusan yang sesuai dengan bidang pengajuan Video Digital.
+                            <!-- CATATAN ADMIN -->
+                            <div class="mb-3">
+
+                                <label class="form-label fw-bold small">
+                                    Catatan Admin
+                                    <span class="text-danger">*</span>
+                                </label>
+
+                                <textarea
+                                    name="catatan_admin"
+                                    class="form-control note-textarea"
+                                    rows="3"
+                                    placeholder="Pilih keputusan terlebih dahulu, lalu tuliskan catatan pemeriksaan..."
+                                    required
+                                ></textarea>
+
+                                <small class="text-muted">
+                                    Catatan wajib diisi untuk kedua keputusan.
                                 </small>
 
                             </div>
 
-                            <!-- PILIH AKUN REVIEWER -->
-                            <div class="mb-2">
+                            <!-- PENUGASAN REVIEWER -->
+                            <div class="reviewer-assignment">
 
-                                <label
-                                    class="form-label fw-semibold"
-                                    for="reviewerVideo<?= $id ?>"
-                                >
-                                    Teruskan Pengajuan kepada Reviewer
-                                </label>
+                                <div class="section-heading mb-3">
+                                    <span class="section-icon">
+                                        <i class="fa fa-user-check"></i>
+                                    </span>
+                                    Penugasan Reviewer
+                                </div>
 
-                                <select
-                                    name="id_reviewer"
-                                    id="reviewerVideo<?= $id ?>"
-                                    class="form-select akun-reviewer"
-                                >
+                                <div class="mb-3">
 
-                                    <option value="">
-                                        -- Pilih akun reviewer --
-                                    </option>
+                                    <label
+                                        class="form-label"
+                                        for="jurusanVideo<?= $id ?>"
+                                    >
+                                        Jurusan Reviewer
+                                        <span class="text-danger">*</span>
+                                    </label>
 
-                                    <?php foreach ($daftarReviewer as $reviewer): ?>
+                                    <select
+                                        name="jurusan_reviewer"
+                                        id="jurusanVideo<?= $id ?>"
+                                        class="form-select jurusan-reviewer"
+                                        disabled
+                                    >
 
-                                        <option
-                                            value="<?= (int)$reviewer['id_reviewer'] ?>"
-                                            data-jurusan="<?= e($reviewer['jurusan']) ?>"
-                                            <?= (
-                                                (int)($item['id_reviewer'] ?? 0) ===
-                                                (int)$reviewer['id_reviewer']
-                                            ) ? 'selected' : '' ?>
-                                        >
-                                            <?= e($reviewer['nama']) ?>
+                                        <option value="">
+                                            -- Pilih jurusan reviewer --
                                         </option>
 
-                                    <?php endforeach; ?>
+                                        <?php foreach ($daftarJurusanReviewer as $jurusan): ?>
 
-                                </select>
+                                            <option
+                                                value="<?= e($jurusan) ?>"
+                                                <?= $jurusanReviewerTerpilih === $jurusan ? 'selected' : '' ?>
+                                            >
+                                                <?= e($jurusan) ?>
+                                            </option>
 
-                                <?php if (empty($daftarReviewer)): ?>
+                                        <?php endforeach; ?>
 
-                                    <small class="text-danger d-block mt-2">
-                                        Belum ada reviewer aktif. Tambahkan akun reviewer melalui Manajemen Reviewer.
-                                    </small>
-
-                                <?php else: ?>
+                                    </select>
 
                                     <small class="reviewer-help">
-                                        Akun reviewer akan ditampilkan berdasarkan jurusan yang dipilih.
+                                        Pilih jurusan reviewer yang sesuai.
                                     </small>
 
-                                <?php endif; ?>
+                                </div>
+
+                                <div class="mb-2">
+
+                                    <label
+                                        class="form-label"
+                                        for="reviewerVideo<?= $id ?>"
+                                    >
+                                        Akun Reviewer
+                                        <span class="text-danger">*</span>
+                                    </label>
+
+                                    <select
+                                        name="id_reviewer"
+                                        id="reviewerVideo<?= $id ?>"
+                                        class="form-select akun-reviewer"
+                                        disabled
+                                    >
+
+                                        <option value="">
+                                            -- Pilih akun reviewer --
+                                        </option>
+
+                                        <?php foreach ($daftarReviewer as $reviewer): ?>
+
+                                            <option
+                                                value="<?= (int)$reviewer['id_reviewer'] ?>"
+                                                data-jurusan="<?= e($reviewer['jurusan']) ?>"
+                                            >
+                                                <?= e($reviewer['nama']) ?>
+                                                (<?= e($reviewer['jurusan']) ?>)
+                                            </option>
+
+                                        <?php endforeach; ?>
+
+                                    </select>
+
+                                    <?php if (empty($daftarReviewer)): ?>
+
+                                        <small class="text-danger d-block mt-2">
+                                            Belum ada reviewer aktif. Tambahkan akun reviewer melalui Manajemen Reviewer.
+                                        </small>
+
+                                    <?php else: ?>
+
+                                        <small class="reviewer-help">
+                                            Pilihan reviewer akan menyesuaikan jurusan yang dipilih.
+                                        </small>
+
+                                    <?php endif; ?>
+
+                                </div>
 
                             </div>
 
-                        </div>
+                            <div class="d-flex justify-content-end mt-4">
 
-                        <label class="form-label fw-bold">
-                            Catatan untuk Dosen
-                        </label>
+                                <button
+                                    type="submit"
+                                    class="btn btn-primary btn-simpan-verifikasi"
+                                    disabled
+                                >
+                                    <i class="fa fa-save me-1"></i>
+                                    Simpan Hasil Verifikasi
+                                </button>
 
-                        <textarea
-                            name="catatan_admin"
-                            class="form-control mb-3"
-                            rows="3"
-                            placeholder="Tuliskan dokumen atau bagian yang perlu diperbaiki..."
-                        ></textarea>
-
-                        <div class="d-flex flex-wrap justify-content-end gap-2">
-
-                            <button
-                                type="submit"
-                                name="aksi"
-                                value="perbaikan"
-                                class="btn btn-danger"
-                                onclick="return confirm('Kembalikan pengajuan ini untuk diperbaiki?')"
-                            >
-                                <i class="fa fa-undo me-1"></i>
-                                Kembalikan untuk Perbaikan
-                            </button>
-
-                            <button
-                                type="submit"
-                                name="aksi"
-                                value="lengkap"
-                                class="btn btn-success"
-                                <?= empty($daftarReviewer) ? 'disabled' : '' ?>
-                                onclick="return confirm('Tandai berkas lengkap dan teruskan kepada reviewer yang dipilih?')"
-                            >
-                                <i class="fa fa-check me-1"></i>
-                                Berkas Lengkap
-                            </button>
+                            </div>
 
                         </div>
 
                     </form>
 
+                <?php elseif ($hasilSudahDitetapkan): ?>
+
+                    <!-- HASIL FINAL: TIDAK BISA DIUBAH -->
+                    <?php if ($statusVerifikasi === 'diterima'): ?>
+
+                        <div class="locked-result locked-complete">
+
+                            <div class="locked-title">
+                                <i class="fa fa-check-circle"></i>
+                                Berkas Lengkap
+                            </div>
+
+                            <p>
+                                Pengajuan ini sudah dinyatakan lengkap dan keputusan verifikasi telah ditetapkan.
+                                Pengajuan tidak dapat diverifikasi ulang melalui halaman ini.
+                            </p>
+
+                            <?php if (!empty($item['nama_reviewer'])): ?>
+                                <p class="mt-2">
+                                    <strong>Reviewer:</strong>
+                                    <?= e($item['nama_reviewer']) ?>
+                                    (<?= e($item['jurusan_reviewer']) ?>)
+                                </p>
+                            <?php endif; ?>
+
+                            <?php if (!empty($item['tanggal_verifikasi'])): ?>
+                                <p class="mt-2">
+                                    <strong>Tanggal verifikasi:</strong>
+                                    <?= e(date('d-m-Y H:i', strtotime($item['tanggal_verifikasi']))) ?>
+                                </p>
+                            <?php endif; ?>
+
+                            <?php if (!empty($item['catatan_admin'])): ?>
+                                <div class="locked-note">
+                                    <strong>Catatan Admin:</strong>
+                                    <?= e($item['catatan_admin']) ?>
+                                </div>
+                            <?php endif; ?>
+
+                        </div>
+
+                    <?php else: ?>
+
+                        <div class="locked-result locked-revision">
+
+                            <div class="locked-title">
+                                <i class="fa fa-times-circle"></i>
+                                Pengajuan Ditolak / Perlu Perbaikan
+                            </div>
+
+                            <p>
+                                Pengajuan ini sudah ditolak dan dikembalikan kepada dosen.
+                                Keputusan verifikasi telah dikunci dan tidak dapat dipilih ulang.
+                            </p>
+
+                            <?php if (!empty($item['tanggal_verifikasi'])): ?>
+                                <p class="mt-2">
+                                    <strong>Tanggal verifikasi:</strong>
+                                    <?= e(date('d-m-Y H:i', strtotime($item['tanggal_verifikasi']))) ?>
+                                </p>
+                            <?php endif; ?>
+
+                            <?php if (!empty($item['catatan_admin'])): ?>
+                                <div class="locked-note">
+                                    <strong>Catatan Perbaikan:</strong>
+                                    <?= e($item['catatan_admin']) ?>
+                                </div>
+                            <?php endif; ?>
+
+                        </div>
+
+                    <?php endif; ?>
+
                 <?php else: ?>
 
-                    <div class="alert alert-success mb-0">
-                        Pengajuan sudah diperiksa.
+                    <div class="alert alert-light border mb-0">
+                        <i class="fa fa-info-circle text-primary me-1"></i>
+                        Pengajuan ini tidak dapat diverifikasi melalui halaman ini.
                     </div>
 
                 <?php endif; ?>
 
             </div>
 
+            <div class="modal-footer">
+                <button
+                    type="button"
+                    class="btn btn-light border btn-sm px-3"
+                    data-bs-dismiss="modal"
+                >
+                    Tutup
+                </button>
+            </div>
+
         </div>
-
     </div>
-
 </div>
 
 <?php endforeach; ?>
 
-<!-- ================================================== -->
-<!-- JAVASCRIPT FILTER JURUSAN DAN REVIEWER -->
-<!-- ================================================== -->
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
 <script>
 document.addEventListener('DOMContentLoaded', function () {
 
-    document.querySelectorAll('.reviewer-assignment').forEach(function (wrapper) {
+    /* =====================================================
+       NOTIFIKASI
+    ===================================================== */
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get('status');
+    const pesan = params.get('pesan');
 
-        const jurusanSelect = wrapper.querySelector('.jurusan-reviewer');
-        const reviewerSelect = wrapper.querySelector('.akun-reviewer');
+    if (status && pesan) {
 
-        if (!jurusanSelect || !reviewerSelect) {
-            return;
+        Swal.fire({
+            icon: status === 'success' ? 'success' : 'error',
+            title: status === 'success' ? 'Berhasil!' : 'Terjadi Kesalahan',
+            text: pesan,
+            confirmButtonText: 'Mengerti',
+            confirmButtonColor: '#2563eb',
+            customClass: {
+                popup: 'rounded-4',
+                confirmButton: 'rounded-3 px-4'
+            }
+        }).then(function () {
+
+            const url = new URL(window.location.href);
+            url.searchParams.delete('status');
+            url.searchParams.delete('pesan');
+
+            window.history.replaceState(
+                {},
+                document.title,
+                url.pathname + url.search
+            );
+        });
+    }
+
+    /* =====================================================
+       FORM VERIFIKASI
+    ===================================================== */
+    document.querySelectorAll('.form-verifikasi-video').forEach(function (form) {
+
+        const radioKeputusan = form.querySelectorAll('.radio-keputusan');
+
+        const panelReviewer = form.querySelector('.reviewer-assignment');
+
+        const jurusanSelect = form.querySelector('.jurusan-reviewer');
+        const reviewerSelect = form.querySelector('.akun-reviewer');
+
+        const catatan = form.querySelector('[name="catatan_admin"]');
+        const tombolSimpan = form.querySelector('.btn-simpan-verifikasi');
+
+        function getAksi() {
+            const terpilih = form.querySelector('.radio-keputusan:checked');
+            return terpilih ? terpilih.value : '';
         }
 
         function filterReviewer() {
 
-            const jurusanDipilih = jurusanSelect.value;
-            let reviewerTerpilihValid = false;
+            const jurusan = jurusanSelect.value;
+            let reviewerValid = false;
 
             Array.from(reviewerSelect.options).forEach(function (option) {
 
-                // Opsi placeholder selalu ditampilkan.
                 if (option.value === '') {
                     option.hidden = false;
                     option.disabled = false;
                     return;
                 }
 
-                const jurusanReviewer = option.dataset.jurusan || '';
-
                 const cocok = (
-                    jurusanDipilih !== '' &&
-                    jurusanReviewer === jurusanDipilih
+                    jurusan !== '' &&
+                    option.dataset.jurusan === jurusan
                 );
 
                 option.hidden = !cocok;
                 option.disabled = !cocok;
 
                 if (cocok && option.selected) {
-                    reviewerTerpilihValid = true;
+                    reviewerValid = true;
                 }
-
             });
 
-            // Hapus reviewer jika tidak sesuai dengan jurusan pilihan.
-            if (!reviewerTerpilihValid) {
+            if (!reviewerValid) {
                 reviewerSelect.value = '';
             }
-
-            // Reviewer belum dapat dipilih sebelum jurusan ditentukan.
-            reviewerSelect.disabled = jurusanDipilih === '';
-
         }
 
-        jurusanSelect.addEventListener('change', filterReviewer);
+        function updateForm() {
 
-        // Jalankan saat modal pertama kali dimuat.
-        filterReviewer();
+            const aksi = getAksi();
 
+            if (aksi === 'lengkap') {
+
+                panelReviewer.style.display = 'block';
+
+                jurusanSelect.disabled = false;
+                reviewerSelect.disabled = false;
+
+                jurusanSelect.required = true;
+                reviewerSelect.required = true;
+
+                catatan.placeholder =
+                    'Tuliskan catatan pemeriksaan berkas yang telah dinyatakan lengkap...';
+
+                filterReviewer();
+
+            } else {
+
+                panelReviewer.style.display = 'none';
+
+                jurusanSelect.disabled = true;
+                reviewerSelect.disabled = true;
+
+                jurusanSelect.required = false;
+                reviewerSelect.required = false;
+
+                jurusanSelect.value = '';
+                reviewerSelect.value = '';
+
+                if (aksi === 'perbaikan') {
+                    catatan.placeholder =
+                        'Tuliskan alasan penolakan atau bagian yang perlu diperbaiki dosen...';
+                } else {
+                    catatan.placeholder =
+                        'Pilih keputusan terlebih dahulu, lalu tuliskan catatan pemeriksaan...';
+                }
+            }
+
+            let valid = (
+                aksi !== '' &&
+                catatan.value.trim() !== ''
+            );
+
+            if (aksi === 'lengkap') {
+                valid = (
+                    valid &&
+                    jurusanSelect.value !== '' &&
+                    reviewerSelect.value !== ''
+                );
+            }
+
+            tombolSimpan.disabled = !valid;
+        }
+
+        radioKeputusan.forEach(function (radio) {
+            radio.addEventListener('change', updateForm);
+        });
+
+        catatan.addEventListener('input', updateForm);
+
+        jurusanSelect.addEventListener('change', function () {
+            filterReviewer();
+            updateForm();
+        });
+
+        reviewerSelect.addEventListener('change', updateForm);
+
+        /* =================================================
+           KONFIRMASI SEBELUM SIMPAN
+        ================================================= */
+        form.addEventListener('submit', function (event) {
+
+            event.preventDefault();
+
+            const aksi = getAksi();
+
+            if (!aksi) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Pilih Keputusan',
+                    text: 'Silakan pilih Berkas Lengkap atau Tolak Pengajuan.'
+                });
+                return;
+            }
+
+            if (catatan.value.trim() === '') {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Catatan Wajib Diisi',
+                    text: 'Tuliskan catatan pemeriksaan terlebih dahulu.'
+                });
+                catatan.focus();
+                return;
+            }
+
+            if (aksi === 'lengkap') {
+
+                if (!jurusanSelect.value) {
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Jurusan Belum Dipilih',
+                        text: 'Pilih jurusan reviewer terlebih dahulu.'
+                    });
+                    return;
+                }
+
+                if (!reviewerSelect.value) {
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Reviewer Belum Dipilih',
+                        text: 'Pilih akun reviewer terlebih dahulu.'
+                    });
+                    return;
+                }
+
+                Swal.fire({
+                    icon: 'question',
+                    title: 'Berkas Sudah Lengkap?',
+                    text: 'Pengajuan akan dinyatakan lengkap dan diteruskan kepada reviewer yang dipilih.',
+                    showCancelButton: true,
+                    confirmButtonText: 'Ya, Berkas Lengkap',
+                    cancelButtonText: 'Periksa Kembali',
+                    confirmButtonColor: '#16a34a',
+                    cancelButtonColor: '#98a2b3',
+                    reverseButtons: true
+                }).then(function (result) {
+
+                    if (result.isConfirmed) {
+                        form.submit();
+                    }
+
+                });
+
+            } else {
+
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Tolak Pengajuan?',
+                    text: 'Pengajuan akan dikembalikan kepada dosen beserta catatan perbaikan.',
+                    showCancelButton: true,
+                    confirmButtonText: 'Ya, Tolak Pengajuan',
+                    cancelButtonText: 'Batal',
+                    confirmButtonColor: '#dc2626',
+                    cancelButtonColor: '#98a2b3',
+                    reverseButtons: true
+                }).then(function (result) {
+
+                    if (result.isConfirmed) {
+                        form.submit();
+                    }
+
+                });
+            }
+        });
+
+        updateForm();
     });
-
 });
 </script>
 

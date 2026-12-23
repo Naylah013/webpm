@@ -1,3 +1,4 @@
+
 <?php
 $page = basename($_SERVER['PHP_SELF']);
 ?>
@@ -115,6 +116,7 @@ $page = basename($_SERVER['PHP_SELF']);
     .sidebar-menu a.sidebar-logout {
         color: #b42318;
     }
+
     .sidebar-menu a.sidebar-logout:hover {
         background: #fef3f2;
         color: #912018;
@@ -132,8 +134,13 @@ $page = basename($_SERVER['PHP_SELF']);
 
     /* Responsive */
     @media (max-width: 768px) {
-        .sidebar { left: -260px; }
-        .sidebar.show { left: 0; }
+        .sidebar {
+            left: -260px;
+        }
+
+        .sidebar.show {
+            left: 0;
+        }
     }
 </style>
 
@@ -141,6 +148,7 @@ $page = basename($_SERVER['PHP_SELF']);
 
     <div class="sidebar-header">
         <img src="../assets/img/logo/polibatam.svg" alt="Logo Polibatam">
+
         <div class="sidebar-brand">
             <span class="brand-top">Polibatam</span>
             <span class="brand-main">Dosen</span>
@@ -155,14 +163,14 @@ $page = basename($_SERVER['PHP_SELF']);
                 <i class="bi bi-grid-1x2"></i> Dashboard
             </a>
         </li>
-        
+
         <!-- Menu Buku ISBN -->
         <li>
             <a href="buku-isbn.php" class="<?= ($page == 'buku-isbn.php') ? 'active' : ''; ?>">
                 <i class="bi bi-book"></i> Buku ISBN
             </a>
         </li>
-        
+
         <!-- Menu Konten Digital -->
         <li>
             <a href="video-digital.php" class="<?= ($page == 'video-digital.php') ? 'active' : ''; ?>">
@@ -170,12 +178,21 @@ $page = basename($_SERVER['PHP_SELF']);
             </a>
         </li>
 
+        <!-- Menu Riwayat -->
         <li>
             <a href="riwayat.php" class="<?= ($page == 'riwayat.php') ? 'active' : ''; ?>">
                 <i class="bi bi-star"></i> Riwayat
             </a>
         </li>
 
+        <!-- Menu Publish Fasilitasi -->
+        <li>
+            <a href="publish-fasilitasi.php" class="<?= ($page == 'publish-fasilitasi.php') ? 'active' : ''; ?>">
+                <i class="bi bi-cloud-upload"></i> Publish Fasilitasi
+            </a>
+        </li>
+
+        <!-- Logout -->
         <li style="margin-top: auto;">
             <a href="../logout.php" class="sidebar-logout">
                 <i class="bi bi-box-arrow-right"></i> Logout

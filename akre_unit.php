@@ -1,5 +1,22 @@
 <?php
-include "koneksi.php"; 
+include "koneksi.php";
+
+// Ambil data terbaru per unit kerja
+$query = "
+    SELECT a1.*, u.nama_unit_kerja, l.nama_lembaga
+    FROM akreditasi a1
+    INNER JOIN (
+        SELECT id_unit, MAX(tanggal_berakhir) AS max_tanggal
+        FROM akreditasi
+        WHERE akreditasi = 'unit kerja'
+        GROUP BY id_unit
+    ) a2 ON a1.id_unit = a2.id_unit AND a1.tanggal_berakhir = a2.max_tanggal
+    INNER JOIN unit u ON a1.id_unit = u.id_unit
+    LEFT JOIN lembaga l ON a1.id_lembaga = l.id_lembaga
+    WHERE a1.akreditasi = 'unit kerja'
+    ORDER BY a1.tanggal_berakhir DESC
+";
+$result = mysqli_query($koneksi, $query);
 ?>
 
 <!DOCTYPE html>
@@ -9,10 +26,7 @@ include "koneksi.php";
   <meta charset="utf-8">
   <meta content="width=device-width, initial-scale=1.0" name="viewport">
   <title>Akreditasi Unit Kerja - P4M Polibatam</title>
-  <meta name="description" content="">
-  <meta name="keywords" content="">
   <link href="assets/img/logo/polibatam.svg" rel="icon">
-  <link href="assets/img/apple-touch-icon.png" rel="apple-touch-icon">
   <link href="https://fonts.googleapis.com" rel="preconnect">
   <link href="https://fonts.gstatic.com" rel="preconnect" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Roboto:ital,wght@0,100;0,300;0,400;0,500;0,700;0,900;1,100;1,300;1,400;1,500;1,700;1,900&family=Inter:wght@100;200;300;400;500;600;700;800;900&family=Nunito:ital,wght@0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap" rel="stylesheet">
@@ -22,90 +36,46 @@ include "koneksi.php";
   <link href="assets/vendor/glightbox/css/glightbox.min.css" rel="stylesheet">
   <link href="assets/vendor/swiper/swiper-bundle.min.css" rel="stylesheet">
   <link href="assets/css/main.css" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-
 
   <style>
+    body { background-color: #f8f9fa; }
+    .modern-card {
+      background: #fff;
+      border-radius: 16px;
+      border: 1px solid #e9ecef;
+      box-shadow: 0 8px 25px rgba(0,0,0,0.04);
+      overflow: hidden;
+    }
+    .modern-card .card-header {
+      background: #fff;
+      border-bottom: 1px solid #e9ecef;
+      padding: 20px 25px;
+    }
     .table-custom {
-      background-color: white;
-      color: #333;
-      width: 100%;
+      vertical-align: middle;
+      margin-bottom: 0;
+      border-color: #edf2f7;
     }
     .table-custom thead th {
-      background-color: #0d83fd;
-      color: white;
+      background-color: #f8fafc;
+      color: #475569;
+      font-weight: 600;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 16px 20px;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
       text-align: center;
     }
-    .table-custom td, .table-custom th {
-      text-align: center;
+    .table-custom tbody td {
+      padding: 16px 20px;
+      border-bottom: 1px solid #edf2f7;
+      color: #334155;
       vertical-align: middle;
-    }
-    .table-custom .btn-icon {
-      padding: 0;
-      margin: 0;
-      border: none;
-      background: transparent;
-      font-size: 16px;
-    }
-    .table-custom .btn-icon i {
-      font-size: 18px;
-      margin: 0;
-    }
-    .table-custom .btn-warning i {
-      color: #ffc107; 
-    }
-    .table-custom .btn-danger i {
-      color: #dc3545; 
-    }
-    .table-custom .btn-icon:hover {
-      color: #0d83fd;
-    }
-    .pagination-custom .page-link {
-      color: #0d83fd;
-    }
-    .pagination-custom .page-item.active .page-link {
-      background-color: #0d83fd;
-      border-color: #0d83fd;
-    }
-
-    .search-bar-wrapper {
-      display: flex;
-      justify-content: flex-start;
-      margin-bottom: 20px;
-    }
-
-    .search-bar-wrapper form {
-      display: flex;
-      align-items: center; 
-    }
-
-    .search-bar {
-      border: 1px solid #0d83fd;
-      border-radius: 20px;
-      padding: 5px 15px;
-      width: 250px;
-      margin-right: -40px; 
-    }
-
-    .btn-cari {
-      background-color: #0d83fd;
-      color: white;
-      border-radius: 20px;
-      padding: 5px 15px;
-      border: none;
-      margin-left: -8px;
-    }
-
-    .btn-cari i {
-      font-size: 16px;
-    }
-
-    .showing-info {
       font-size: 14px;
-      color: #0d83fd;
-      text-align: center;
-      margin-bottom: 10px;
     }
+    .table-custom tbody tr:hover { background-color: #f8fbff; }
+    .predikat-text { font-weight: 600; color: #1e293b; }
   </style>
 </head>
 
@@ -113,10 +83,8 @@ include "koneksi.php";
 
   <header id="header" class="header d-flex align-items-center fixed-top">
     <div class="header-container container-fluid container-xl position-relative d-flex align-items-center justify-content-between">
-
-      <!-- navbar -->
       <a href="index.php" class="logo d-flex align-items-center me-auto me-xl-0">
-        <img src="assets/img/logo/polibatam.svg"><h1 class="sitename">P4M Polibatam</h1>
+        <img src="assets/img/logo/polibatam.svg" alt="Logo"><h1 class="sitename">P4M Polibatam</h1>
       </a>
       <nav id="navmenu" class="navmenu">
         <ul>
@@ -130,10 +98,7 @@ include "koneksi.php";
                 <li><a href="layanan_pedadogik.php">Layanan Pedadogik</a></li>
             </ul>
           </li>
-          
-          <!-- NAVBAR AKREDITASI SUDAH JADI 1 KLIK -->
           <li><a href="akreditasi.php" class="active">Akreditasi</a></li>
-
           <li class="dropdown">
             <a href=""><span>Program Fasilitasi P4M</span><i class="bi bi-chevron-down toggle-dropdown"></i></a>
             <ul>
@@ -144,141 +109,99 @@ include "koneksi.php";
           <li><a href="berita.php">Berita</a></li>
         </ul>
         <i class="mobile-nav-toggle d-xl-none bi bi-list"></i>
-       </nav>
+      </nav>
       <a class="btn-getstarted" href="login.php">Login</a>
-
     </div>
   </header>
 
   <main class="main">
-
-    <!-- Page Title -->
-    <div class="page-title light-background">
+    <div class="page-title light-background" style="margin-top: 65px; padding-top: 80px; padding-bottom: 5px;">
       <div class="container">
-        <!-- Section Title -->
         <div class="container section-title" data-aos="fade-up">
           <h2>Akreditasi Unit Kerja</h2>
           <p>Halaman ini menyediakan data Akreditasi Unit Kerja.</p>
-        </div><!-- End Section Title -->
+        </div>
       </div>
-    </div><!-- End Page Title -->
+    </div>
 
-    <!-- Service Details Section -->
     <section id="service-details" class="service-details section">
+      <div class="container" data-aos="fade-up">
 
-      <div class="container">
-        
-        <!-- ========================================== -->
-        <!-- TOMBOL BACK YANG KAMU MINTA -->
-        <!-- ========================================== -->
-        <div class="mb-4" data-aos="fade-up">
-            <a href="akreditasi.php" class="btn btn-outline-primary rounded-pill px-4">
-                <i class="bi bi-arrow-left me-1"></i> Kembali ke Menu Akreditasi
-            </a>
+        <div class="mb-4">
+          <a href="akreditasi.php" class="btn btn-outline-primary rounded-pill px-4 fw-semibold">
+            <i class="bi bi-arrow-left me-1"></i> Kembali ke Menu Akreditasi
+          </a>
         </div>
 
-        <!-- Table -->
-        <div class="table-responsive">
-            <table class="table table-hover table-custom">
-            <thead>
-                <tr>
-                <th>No</th>
-                <th>Unit Kerja</th>
-                <th>Peringkat</th>
-                <th>Lembaga</th>
-                <th>Tanggal Mulai</th>
-                <th>Tanggal Berakhir</th>
-                <th>Sertifikat</th>
-                </tr>
-            </thead>
-            <tbody>
-            <?php
-                $query = "
-                SELECT a1.*, u.nama_unit_kerja, l.nama_lembaga
-                FROM akreditasi a1
-                INNER JOIN (
-                    SELECT id_unit, MAX(tanggal_berakhir) AS max_tanggal
-                    FROM akreditasi
-                    WHERE akreditasi = 'unit kerja'
-                    GROUP BY id_unit
-                ) a2 ON a1.id_unit = a2.id_unit AND a1.tanggal_berakhir = a2.max_tanggal
-                INNER JOIN unit u ON a1.id_unit = u.id_unit
-                LEFT JOIN lembaga l ON a1.id_lembaga = l.id_lembaga
-                WHERE a1.akreditasi = 'unit kerja'
-                ORDER BY a1.tanggal_berakhir DESC
-                ";
-
-                $result = mysqli_query($koneksi, $query);
-                $id = 1;
-
-                while ($row = mysqli_fetch_assoc($result)) {
-                    $id_unit = $row['id_unit'];
-                    $nama_unit_kerja = $row['nama_unit_kerja'];
-                    $peringkat = $row['peringkat'];
-                    $id_lembaga = $row['id_lembaga'];
-                    $nama_lembaga = $row['nama_lembaga'];
-                    $tanggal_mulai = $row['tanggal_mulai'];
-                    $tanggal_berakhir = $row['tanggal_berakhir'];
-
-                    // Ambil semua sertifikat milik unit kerja ini (bisa disortir pakai tanggal_mulai DESC)
-                    $sertifikatQuery = "
-                        SELECT sertifikat, tanggal_mulai, tanggal_berakhir 
-                        FROM akreditasi 
-                        WHERE id_unit = '$id_unit' AND akreditasi = 'unit kerja'
-                        ORDER BY tanggal_berakhir DESC
-                    ";
-                    $sertifikatResult = mysqli_query($koneksi, $sertifikatQuery);
-
-                    $sertifikatList = [];
-                    while ($s = mysqli_fetch_assoc($sertifikatResult)) {
-                        $sertifikatList[] = $s;
-                    }
-
-                    echo "<tr>";
-                    echo "<td>$id</td>";
-                    echo "<td>$nama_unit_kerja</td>";
-                    echo "<td>$peringkat</td>";
-                    echo "<td>$nama_lembaga</td>";
-                    echo "<td>$tanggal_mulai</td>";
-                    echo "<td>$tanggal_berakhir</td>";
-                    echo "<td>";
-                    if (!empty($sertifikatList)) {
-                        echo "<div class='list-group'>";
-                        foreach ($sertifikatList as $s) {
-                            $link = $s['sertifikat'];
-                            $label = preg_replace('/^\d+-/', '', basename($s['sertifikat']));
-                            $tanggal = $s['tanggal_berakhir'];
-
-                            echo "<a href='admin/$link' target='_blank' class='list-group-item list-group-item-action'>";
-                            echo "<i class='fas fa-file-pdf text-danger me-2'></i> $label";
-                            echo "</a>";
-
-                        }
-                        echo "</div>";
-                    } else {
-                        echo "<span class='text-muted'>No File</span>";
-                    }
-                    echo "</td>";                                        
-                    echo "</tr>";
-                    $id++;
-                }
-            ?>
-            </tbody>
-            </table>
+        <div class="modern-card">
+          <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-3">
+            <div>
+              <h6 class="fw-bold mb-1">Daftar Unit Kerja</h6>
+              <p class="text-muted small mb-0">Hanya menampilkan data akreditasi terbaru yang masih aktif</p>
+            </div>
+            <input type="text" id="search-input" class="form-control form-control-sm"
+                   placeholder="Cari unit kerja..." style="width: 250px; border-radius: 20px;"
+                   onkeyup="searchTable()">
+          </div>
+          <div class="card-body p-0">
+            <div class="table-responsive">
+              <table class="table table-custom table-hover" id="tabelUnit">
+                <thead>
+                  <tr>
+                    <th width="5%">No</th>
+                    <th width="25%">Unit Kerja</th>
+                    <th class="text-center">Peringkat</th>
+                    <th class="text-center">Lembaga</th>
+                    <th class="text-center">Tanggal Mulai</th>
+                    <th class="text-center">Tanggal Berakhir</th>
+                    <th width="12%">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php if (mysqli_num_rows($result) > 0): ?>
+                    <?php $id = 1; while ($row = mysqli_fetch_assoc($result)): ?>
+                      <tr class="unit-row">
+                        <td class="text-center"><?= $id++ ?></td>
+                        <td>
+                          <div class="fw-bold text-dark"><?= htmlspecialchars($row['nama_unit_kerja']) ?></div>
+                        </td>
+                        <td class="text-center">
+                          <span class="predikat-text"><?= htmlspecialchars($row['peringkat']) ?></span>
+                        </td>
+                        <td class="text-center"><?= htmlspecialchars($row['nama_lembaga'] ?? '-') ?></td>
+                        <td class="text-center"><?= date('d M Y', strtotime($row['tanggal_mulai'])) ?></td>
+                        <td class="text-center"><?= date('d M Y', strtotime($row['tanggal_berakhir'])) ?></td>
+                        <td class="text-center">
+                          <a href="akre_unit_detail.php?id=<?= $row['id_unit'] ?>" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                            Detail
+                          </a>
+                        </td>
+                      </tr>
+                    <?php endwhile; ?>
+                  <?php else: ?>
+                    <tr>
+                      <td colspan="7" class="text-center py-5">
+                        <div class="text-muted mb-2"><i class="bi bi-folder-x fs-1"></i></div>
+                        <h6 class="fw-bold text-dark">Belum Ada Data</h6>
+                        <p class="small text-muted mb-0">Data akreditasi unit kerja belum diisi.</p>
+                      </td>
+                    </tr>
+                  <?php endif; ?>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
 
       </div>
-
-    </section><!-- /Service Details Section -->
-
+    </section>
   </main>
 
   <footer id="footer" class="footer">
-
     <div class="container footer-top">
       <div class="row gy-4">
         <div class="col-lg-4 col-md-6 footer-about">
-          <a href="index.html" class="logo d-flex align-items-center">
+          <a href="index.php" class="logo d-flex align-items-center">
             <span class="sitename">P4M Polibatam</span>
           </a>
           <div class="footer-contact pt-3">
@@ -288,7 +211,7 @@ include "koneksi.php";
           </div>
           <div class="social-links d-flex mt-4">
             <a href="https://www.youtube.com/@penjaminanmutupoliteknikne6754"><i class="bi bi-youtube"></i></a>
-            <a href="https://www.polibatam.ac.id/"><i class="bi bi-globe"></i></a> 
+            <a href="https://www.polibatam.ac.id/"><i class="bi bi-globe"></i></a>
           </div>
         </div>
 
@@ -329,17 +252,13 @@ include "koneksi.php";
             <li><a href="video_digital.php">Video Digital</a></li>
           </ul>
         </div>
-
       </div>
     </div>
-
     <div class="container copyright text-center mt-4">
       <p><strong class="px-1 sitename">Made By Pusat Penjaminan Mutu dan Pengembangan Pembelajaran</strong></p>
     </div>
-
   </footer>
 
-  <!-- Scroll -->
   <a href="#" id="scroll-top" class="scroll-top d-flex align-items-center justify-content-center"><i class="bi bi-arrow-up-short"></i></a>
 
   <script src="assets/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
@@ -350,6 +269,13 @@ include "koneksi.php";
   <script src="assets/vendor/purecounter/purecounter_vanilla.js"></script>
   <script src="assets/js/main.js"></script>
 
+  <script>
+    function searchTable() {
+      const q = document.getElementById('search-input').value.toLowerCase();
+      document.querySelectorAll('.unit-row').forEach(row => {
+        row.style.display = row.innerText.toLowerCase().includes(q) ? '' : 'none';
+      });
+    }
+  </script>
 </body>
-
 </html>

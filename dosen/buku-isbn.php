@@ -1,4 +1,3 @@
-
 <?php
 session_start();
 
@@ -636,11 +635,10 @@ include 'sidebar.php';
                                 <input
                                     type="text"
                                     id="tte_nama"
-                                    class="form-control required-field"
-                                    placeholder="Masukkan nama penandatangan"
+                                    class="form-control"
+                                    placeholder="Terisi otomatis dari Nama Lengkap"
                                     data-group="A"
-                                    onkeyup="syncData()"
-                                    oninput="syncData()"
+                                    readonly
                                 >
                             </div>
 
@@ -649,11 +647,9 @@ include 'sidebar.php';
                                 <input
                                     type="text"
                                     id="tte_perihal"
-                                    class="form-control required-field"
-                                    placeholder="Contoh: Persetujuan Surat Pernyataan"
-                                    data-group="A"
-                                    onkeyup="syncData()"
-                                    oninput="syncData()"
+                                    class="form-control"
+                                    value="Pengajuan Program Fasilitasi Buku Ber-ISBN"
+                                    readonly
                                 >
                             </div>
                         </div>
@@ -753,7 +749,7 @@ include 'sidebar.php';
                         <div class="row g-3">
                             <div class="col-md-6">
                                 <label class="form-label">Nama penandatangan</label>
-                                <input type="text" id="tte_nama_B" class="form-control" placeholder="Nama penandatangan" oninput="syncData()">
+                                <input type="text" id="tte_nama_B" class="form-control" placeholder="Terisi otomatis dari penulis utama" readonly>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label">Perihal</label>
@@ -1091,10 +1087,59 @@ include 'sidebar.php';
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 
 <?php if ($pendaftaranDibuka): ?>
 
 <script>
+/* ============================================================
+   SWEETALERT HELPER
+============================================================ */
+
+function swalSuccess(title, text = '') {
+    return Swal.fire({
+        icon: 'success',
+        title: title,
+        text: text,
+        confirmButtonColor: '#0b3b6f',
+        confirmButtonText: 'OK',
+        allowOutsideClick: false
+    });
+}
+
+function swalError(title, text = '') {
+    return Swal.fire({
+        icon: 'error',
+        title: title,
+        text: text,
+        confirmButtonColor: '#0b3b6f',
+        confirmButtonText: 'OK',
+        allowOutsideClick: false
+    });
+}
+
+function swalWarning(title, text = '') {
+    return Swal.fire({
+        icon: 'warning',
+        title: title,
+        text: text,
+        confirmButtonColor: '#0b3b6f',
+        confirmButtonText: 'OK',
+        allowOutsideClick: false
+    });
+}
+
+function swalInfo(title, text = '') {
+    return Swal.fire({
+        icon: 'info',
+        title: title,
+        text: text,
+        confirmButtonColor: '#0b3b6f',
+        confirmButtonText: 'OK',
+        allowOutsideClick: false
+    });
+}
+
 /* ============================================================
    STATE
 ============================================================ */
@@ -1103,6 +1148,8 @@ let penulisBCounter = 0;
 let penelitianCounter = 0;
 let publikasiCounter = 0;
 let bukuCounter = 0;
+
+const PERIHAL_TTE = 'Pengajuan Program Fasilitasi Buku Ber-ISBN';
 
 
 /* ============================================================
@@ -1314,17 +1361,31 @@ function addPenulisB() {
 
 
 function removePenulisB(id) {
-    if (!confirm('Hapus penulis ini?')) return;
+    Swal.fire({
+        icon: 'question',
+        title: 'Hapus Penulis?',
+        text: 'Data penulis ini akan dihapus dari daftar.',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: 'Ya, Hapus',
+        cancelButtonText: 'Batal',
+        allowOutsideClick: false
+    }).then((result) => {
+        if (!result.isConfirmed) return;
 
-    const card = document.querySelector(
-        `.penulis-b-card[data-id="${id}"]`
-    );
+        const card = document.querySelector(
+            `.penulis-b-card[data-id="${id}"]`
+        );
 
-    if (card) {
-        card.remove();
-    }
+        if (card) {
+            card.remove();
+        }
 
-    syncData();
+        syncData();
+
+        swalSuccess('Penulis Dihapus', 'Data penulis berhasil dihapus dari daftar.');
+    });
 }
 
 
@@ -1495,15 +1556,29 @@ function addRow(type) {
 
 
 function removeRow(btn) {
-    if (!confirm('Hapus baris ini?')) return;
+    Swal.fire({
+        icon: 'question',
+        title: 'Hapus Baris?',
+        text: 'Baris ini akan dihapus dari daftar.',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: 'Ya, Hapus',
+        cancelButtonText: 'Batal',
+        allowOutsideClick: false
+    }).then((result) => {
+        if (!result.isConfirmed) return;
 
-    const row = btn.closest('.dynamic-row');
+        const row = btn.closest('.dynamic-row');
 
-    if (row) {
-        row.remove();
-    }
+        if (row) {
+            row.remove();
+        }
 
-    syncData();
+        syncData();
+
+        swalSuccess('Baris Dihapus', 'Baris berhasil dihapus dari daftar.');
+    });
 }
 
 
@@ -1513,11 +1588,17 @@ function removeRow(btn) {
 
 function generateTTE_B() {
     const nama = document.getElementById('tte_nama_B')?.value.trim() || '';
-    const perihal = 'Pengajuan Program Fasilitasi Buku Ber-ISBN';
+    const perihal = PERIHAL_TTE;
     const perihalInput = document.getElementById('tte_perihal_B');
     if (perihalInput) perihalInput.value = perihal;
-    if (!nama) { alert('Nama penandatangan wajib diisi untuk TTE Bagian B.'); return; }
-    if (typeof QRCode === 'undefined') { alert('Library QR Code belum berhasil dimuat. Periksa koneksi internet.'); return; }
+    if (!nama) {
+        swalWarning('Nama Penandatangan Kosong', 'Nama penandatangan wajib diisi untuk TTE Bagian B.');
+        return;
+    }
+    if (typeof QRCode === 'undefined') {
+        swalError('Library QR Code Gagal Dimuat', 'Periksa koneksi internet Anda, lalu muat ulang halaman.');
+        return;
+    }
     const tanggal = new Date().toISOString();
     const url = new URL('verify_tte.php', window.location.href);
     url.searchParams.set('nama', nama);
@@ -1528,6 +1609,8 @@ function generateTTE_B() {
     new QRCode(qrContainer, { text: url.toString(), width: 120, height: 120, correctLevel: QRCode.CorrectLevel.H });
     document.getElementById('tte_qr_preview_B').style.display = 'block';
     document.getElementById('formContainer').dataset.tteBGenerated = 'true';
+
+    swalSuccess('TTE Bagian B Berhasil Dibuat', 'QR Code TTE Bagian B sudah siap digunakan.');
 }
 
 
@@ -1562,8 +1645,25 @@ function syncData() {
         document.getElementById('in_sumber').value;
 
     document.getElementById('out_A_ttd_nama').innerText =
-        document.getElementById('tte_nama').value.trim() ||
         document.getElementById('in_nama').value;
+
+    /* TTE Bagian A: nama otomatis dari Nama Lengkap, perihal tetap. */
+    const tteNamaA = document.getElementById('tte_nama');
+    if (tteNamaA) tteNamaA.value = document.getElementById('in_nama').value;
+
+    const ttePerihalA = document.getElementById('tte_perihal');
+    if (ttePerihalA) ttePerihalA.value = PERIHAL_TTE;
+
+    /* TTE Bagian B: nama otomatis dari penulis utama (kartu pertama). */
+    const firstAuthorForTte = document.querySelector('.penulis-b-card');
+    const tteNamaB = document.getElementById('tte_nama_B');
+    if (tteNamaB) {
+        const namaUtama = firstAuthorForTte?.querySelector('.p-nama')?.value || '';
+        tteNamaB.value = namaUtama;
+    }
+
+    const ttePerihalB = document.getElementById('tte_perihal_B');
+    if (ttePerihalB) ttePerihalB.value = PERIHAL_TTE;
 
     const valTerjemahan =
         document.querySelector('input[name="is_terjemahan"]:checked')?.value || 'Tidak';
@@ -1755,8 +1855,6 @@ function generatePrintB() {
 
         const label = idx === 0 ? 'PENULIS UTAMA' : `ANGGOTA ${idx}`;
 
-        // QR TTE Bagian B berada di panel TTE terpisah, bukan di dalam kartu penulis.
-        // Ambil hasil QR yang benar-benar dibuat dosen agar ikut masuk ke PDF.
         let qrImgHtml = '';
         const qrContainer = document.getElementById('tte_qrcode_B');
         if (qrContainer) {
@@ -1978,7 +2076,6 @@ function generatePrintB() {
 
 /* ============================================================
    ESCAPE HTML
-   Mencegah karakter input merusak struktur HTML hasil PDF.
 ============================================================ */
 
 function escapeHtml(value) {
@@ -2052,15 +2149,18 @@ function validateAll() {
 function generateTTE() {
 
     const nama = document.getElementById('tte_nama').value.trim();
-    const perihal = document.getElementById('tte_perihal').value.trim();
+    const perihal = PERIHAL_TTE;
+
+    const perihalInput = document.getElementById('tte_perihal');
+    if (perihalInput) perihalInput.value = perihal;
 
     if (!nama || !perihal) {
-        alert('Nama penandatangan dan perihal wajib diisi.');
+        swalWarning('Data TTE Belum Lengkap', 'Nama penandatangan dan perihal wajib diisi.');
         return;
     }
 
     if (typeof QRCode === 'undefined') {
-        alert('Library QR Code belum berhasil dimuat. Periksa koneksi internet.');
+        swalError('Library QR Code Gagal Dimuat', 'Periksa koneksi internet Anda, lalu muat ulang halaman.');
         return;
     }
 
@@ -2117,6 +2217,8 @@ function generateTTE() {
         }
 
     }, 150);
+
+    swalSuccess('TTE Bagian A Berhasil Dibuat', 'QR Code TTE Bagian A sudah siap digunakan.');
 }
 
 
@@ -2141,7 +2243,6 @@ function getJenisBuku() {
 }
 
 function toggleRpsField() {
-    // RPS wajib untuk Bahan Ajar maupun Pedoman/Panduan.
     const wrapper = document.getElementById('rpsField');
     const input = document.querySelector('input[name="rps_bahan_ajar"]');
     if (wrapper) wrapper.style.display = 'block';
@@ -2156,7 +2257,6 @@ async function createPdfFromArea(section) {
     const source = document.getElementById(section === 'A' ? 'print-area-A' : 'print-area-B');
     if (!source) throw new Error('Konten Lampiran ' + section + ' tidak ditemukan.');
 
-    // Perbarui isi dokumen dari formulir, tetapi jangan mengubah template/markup aslinya.
     syncData();
     if (section === 'B') {
         generatePrintB();
@@ -2168,9 +2268,6 @@ async function createPdfFromArea(section) {
         throw new Error('Isi Lampiran ' + section + ' belum terbentuk. Periksa kembali data formulir.');
     }
 
-    // html2pdf berjalan pada screen media, sedangkan template asli menyimpan
-    // format dokumen di dalam @media print. Terapkan aturan print yang sama
-    // pada salinan sementara agar susunan, tabel, margin, dan tipografi tidak berubah.
     const staging = document.createElement('div');
     staging.setAttribute('aria-hidden', 'true');
     staging.style.cssText = [
@@ -2237,7 +2334,6 @@ async function createPdfFromArea(section) {
         if (document.fonts && document.fonts.ready) await document.fonts.ready;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
-        // Tunggu gambar QR TTE pada salinan benar-benar siap sebelum dibuat PDF.
         const cloneImages = Array.from(clone.querySelectorAll('img'));
         await Promise.all(cloneImages.map(img => {
             if (img.complete && img.naturalWidth > 0) return Promise.resolve();
@@ -2248,7 +2344,6 @@ async function createPdfFromArea(section) {
             });
         }));
 
-        // Pastikan ukuran konten sudah nyata sebelum rasterisasi.
         const rect = clone.getBoundingClientRect();
         if (rect.width < 100 || rect.height < 100) {
             throw new Error('Tata letak Lampiran ' + section + ' belum siap dirender.');
@@ -2356,7 +2451,10 @@ async function nextWizard(section) {
         : '.required-field[data-group="B"]');
     for (const field of fields) {
         if (!field.value || !field.value.trim()) {
-            alert('Lengkapi seluruh data wajib pada Lampiran ' + section + ' terlebih dahulu.');
+            swalWarning(
+                'Data Wajib Belum Lengkap',
+                'Lengkapi seluruh data wajib pada Lampiran ' + section + ' terlebih dahulu.'
+            );
             field.focus();
             return;
         }
@@ -2369,7 +2467,10 @@ async function nextWizard(section) {
         await generatePdfAndAttach(section);
         showWizardStep(section === 'A' ? 'B' : 'UPLOAD');
     } catch (error) {
-        alert(error.message || 'PDF Lampiran ' + section + ' gagal dibuat. Silakan coba lagi.');
+        swalError(
+            'PDF Lampiran ' + section + ' Gagal Dibuat',
+            error.message || 'PDF Lampiran ' + section + ' gagal dibuat. Silakan coba lagi.'
+        );
     } finally {
         if (button) { button.disabled = false; button.innerHTML = button.dataset.oldText || (section === 'A' ? 'Selanjutnya ke Lampiran B' : 'Selanjutnya ke Unggah Berkas'); }
     }
@@ -2408,9 +2509,9 @@ function prepareSubmission() {
 
         if (!field.value || field.value.trim() === '') {
 
-            alert(
-                'Masih ada data wajib yang belum diisi. ' +
-                'Lengkapi seluruh formulir terlebih dahulu.'
+            swalWarning(
+                'Data Wajib Belum Lengkap',
+                'Masih ada data wajib yang belum diisi. Lengkapi seluruh formulir terlebih dahulu.'
             );
 
             field.focus();
@@ -2423,24 +2524,29 @@ function prepareSubmission() {
     const jurusanPengusul = document.getElementById('jurusan_pengusul');
 
     if (!namaPengusul.value.trim()) {
-        alert('Nama pengusul wajib diisi.');
+        swalWarning('Nama Pengusul Kosong', 'Nama pengusul wajib diisi.');
         namaPengusul.focus();
         return false;
     }
 
     if (!jurusanPengusul.value) {
-        alert('Jurusan wajib dipilih.');
+        swalWarning('Jurusan Belum Dipilih', 'Jurusan wajib dipilih.');
         jurusanPengusul.focus();
         return false;
     }
 
     const jenisBuku = getJenisBuku();
-    if (!jenisBuku) { alert('Pilih jenis isi buku terlebih dahulu.'); return false; }
-    if (!document.getElementById('pdf_bagian_a').files.length || !document.getElementById('pdf_bagian_b').files.length) {
-        alert('PDF Lampiran A dan B belum berhasil dibuat otomatis. Silakan kembali dan lanjutkan dari Lampiran A hingga Lampiran B selesai.');
+    if (!jenisBuku) {
+        swalWarning('Jenis Buku Belum Dipilih', 'Pilih jenis isi buku terlebih dahulu.');
         return false;
     }
-    // A dan B dibuat otomatis; dosen mengunggah Berkas Buku Lengkap dan RPS.
+    if (!document.getElementById('pdf_bagian_a').files.length || !document.getElementById('pdf_bagian_b').files.length) {
+        swalWarning(
+            'PDF Lampiran Belum Tersedia',
+            'PDF Lampiran A dan B belum berhasil dibuat otomatis. Silakan kembali dan lanjutkan dari Lampiran A hingga Lampiran B selesai.'
+        );
+        return false;
+    }
     const fileInputs = ['pdf_bagian_a', 'pdf_bagian_b', 'file_buku', 'rps_bahan_ajar'];
 
     for (const name of fileInputs) {
@@ -2450,12 +2556,15 @@ function prepareSubmission() {
         );
 
         if (!input || !input.files || input.files.length === 0) {
-            alert('Lengkapi semua berkas PDF yang diwajibkan untuk jenis buku yang dipilih.');
+            swalWarning(
+                'Berkas PDF Belum Lengkap',
+                'Lengkapi semua berkas PDF yang diwajibkan untuk jenis buku yang dipilih.'
+            );
             return false;
         }
 
         if (input.files[0].size > 10 * 1024 * 1024) {
-            alert('Ukuran setiap berkas maksimal 10 MB.');
+            swalWarning('Ukuran File Terlalu Besar', 'Ukuran setiap berkas maksimal 10 MB.');
             input.focus();
             return false;
         }
@@ -2466,7 +2575,7 @@ function prepareSubmission() {
             file.type !== 'application/pdf' &&
             !file.name.toLowerCase().endsWith('.pdf')
         ) {
-            alert('Semua berkas wajib menggunakan format PDF.');
+            swalWarning('Format File Salah', 'Semua berkas wajib menggunakan format PDF.');
             input.focus();
             return false;
         }
@@ -2557,7 +2666,7 @@ function prepareSubmission() {
             ],
 
             tte_nama: '',
-            tte_perihal: 'Pengajuan Program Fasilitasi Buku Ber-ISBN',
+            tte_perihal: PERIHAL_TTE,
             tte_generated: false
 
         });
@@ -2624,7 +2733,7 @@ function prepareSubmission() {
 
         nama_penandatangan: getValue('tte_nama_B'),
 
-        perihal: 'Pengajuan Program Fasilitasi Buku Ber-ISBN',
+        perihal: PERIHAL_TTE,
 
         qr_generated: document.getElementById('tte_qr_preview_B')?.style.display !== 'none'
     };
@@ -2656,6 +2765,16 @@ function prepareSubmission() {
             '<span class="spinner-border spinner-border-sm me-2"></span>Mengirim...';
     }
 
+    Swal.fire({
+        title: 'Mengirim Pengajuan...',
+        text: 'Mohon tunggu, jangan tutup halaman ini.',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        didOpen: () => {
+            Swal.showLoading();
+        }
+    });
+
     return true;
 }
 
@@ -2678,10 +2797,11 @@ document.addEventListener('DOMContentLoaded', function() {
 
         toggleRpsField();
         const perihalB = document.getElementById('tte_perihal_B');
-        if (perihalB) perihalB.value = 'Pengajuan Program Fasilitasi Buku Ber-ISBN';
+        if (perihalB) perihalB.value = PERIHAL_TTE;
     }
 
 });
+
 </script>
 
 <?php endif; ?>

@@ -1,4 +1,3 @@
-
 <?php
 session_start();
 require_once __DIR__ . '/../koneksi.php';
@@ -100,6 +99,151 @@ function getDecisionStyle(?string $decision): array
                 'label' => $decision !== '' ? $decision : 'Belum ada keputusan'
             ];
     }
+}
+
+/* =========================================================
+   EXPORT EXCEL BUKU ISBN
+   - Diterima: status verifikasi terakhir = 'diterima'
+   - Ditolak : status verifikasi terakhir != 'diterima' (mis. 'ditolak')
+========================================================= */
+if (isset($_GET['export']) && $_GET['export'] === 'excel_buku') {
+
+    $sqlExport = "
+        SELECT
+            p.id_pengajuan,
+            p.nama_pengusul,
+            p.nidn_pengusul,
+            p.judul_naskah,
+            p.tanggal_pengajuan,
+            v.status_verifikasi,
+            v.catatan_admin,
+            v.tanggal_verifikasi,
+            ka.catatan_admin AS catatan_admin_akhir
+        FROM pengajuan_buku_isbn p
+        LEFT JOIN (
+            SELECT v1.*
+            FROM verifikasi_buku_isbn v1
+            INNER JOIN (
+                SELECT id_pengajuan, MAX(id_verifikasi) AS id_terbaru
+                FROM verifikasi_buku_isbn
+                GROUP BY id_pengajuan
+            ) vt ON vt.id_terbaru = v1.id_verifikasi
+        ) v ON v.id_pengajuan = p.id_pengajuan
+        LEFT JOIN (
+            SELECT k1.*
+            FROM keputusan_admin_buku k1
+            INNER JOIN (
+                SELECT id_pengajuan, MAX(tanggal_keputusan) AS tgl_terbaru
+                FROM keputusan_admin_buku
+                GROUP BY id_pengajuan
+            ) kt ON kt.id_pengajuan = k1.id_pengajuan
+                 AND kt.tgl_terbaru = k1.tanggal_keputusan
+        ) ka ON ka.id_pengajuan = p.id_pengajuan
+        ORDER BY p.tanggal_pengajuan DESC, p.id_pengajuan DESC
+    ";
+
+    $queryExport = mysqli_query($koneksi, $sqlExport);
+
+    if (!$queryExport) {
+        die('Gagal mengambil data export: ' . e(mysqli_error($koneksi)));
+    }
+
+    $dataExport = mysqli_fetch_all($queryExport, MYSQLI_ASSOC);
+
+    $diterima = [];
+    $ditolak = [];
+
+    foreach ($dataExport as $row) {
+        $status = strtolower(trim((string)($row['status_verifikasi'] ?? '')));
+
+        if ($status === 'diterima') {
+            $diterima[] = $row;
+        } else {
+            $ditolak[] = $row;
+        }
+    }
+
+    $filename = 'rekap_buku_isbn_' . date('Ymd_His') . '.xls';
+
+    header('Content-Type: application/vnd.ms-excel; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Cache-Control: max-age=0');
+
+    echo "\xEF\xBB\xBF"; // BOM UTF-8 agar Excel membaca karakter dengan benar.
+
+    echo '<html><head><meta charset="utf-8"></head><body>';
+
+    echo '<h2>Rekap Pengajuan Buku ISBN</h2>';
+    echo '<p>Dicetak: ' . date('d-m-Y H:i:s') . '</p>';
+
+    echo '<h3>DITERIMA (' . count($diterima) . ')</h3>';
+    echo '<table border="1" cellpadding="5" cellspacing="0">';
+    echo '<thead><tr>';
+    echo '<th>No</th>';
+    echo '<th>Nama Pengusul</th>';
+    echo '<th>NIDN</th>';
+    echo '<th>Judul Naskah</th>';
+    echo '<th>Tanggal Pengajuan</th>';
+    echo '<th>Status Verifikasi</th>';
+    echo '<th>Catatan Admin</th>';
+    echo '<th>Tanggal Verifikasi</th>';
+    echo '</tr></thead><tbody>';
+
+    if ($diterima) {
+        foreach ($diterima as $i => $r) {
+            echo '<tr>';
+            echo '<td>' . ($i + 1) . '</td>';
+            echo '<td>' . e($r['nama_pengusul']) . '</td>';
+            echo '<td>' . e($r['nidn_pengusul']) . '</td>';
+            echo '<td>' . e($r['judul_naskah']) . '</td>';
+            echo '<td>' . e($r['tanggal_pengajuan']) . '</td>';
+            echo '<td>' . e($r['status_verifikasi']) . '</td>';
+            echo '<td>' . e($r['catatan_admin_akhir'] ?? $r['catatan_admin']) . '</td>';
+            echo '<td>' . e($r['tanggal_verifikasi']) . '</td>';
+            echo '</tr>';
+        }
+    } else {
+        echo '<tr><td colspan="8">Tidak ada data diterima.</td></tr>';
+    }
+
+    echo '</tbody></table>';
+
+    echo '<br><br>';
+
+    echo '<h3>DITOLAK (' . count($ditolak) . ')</h3>';
+    echo '<table border="1" cellpadding="5" cellspacing="0">';
+    echo '<thead><tr>';
+    echo '<th>No</th>';
+    echo '<th>Nama Pengusul</th>';
+    echo '<th>NIDN</th>';
+    echo '<th>Judul Naskah</th>';
+    echo '<th>Tanggal Pengajuan</th>';
+    echo '<th>Status Verifikasi</th>';
+    echo '<th>Catatan Admin</th>';
+    echo '<th>Tanggal Verifikasi</th>';
+    echo '</tr></thead><tbody>';
+
+    if ($ditolak) {
+        foreach ($ditolak as $i => $r) {
+            echo '<tr>';
+            echo '<td>' . ($i + 1) . '</td>';
+            echo '<td>' . e($r['nama_pengusul']) . '</td>';
+            echo '<td>' . e($r['nidn_pengusul']) . '</td>';
+            echo '<td>' . e($r['judul_naskah']) . '</td>';
+            echo '<td>' . e($r['tanggal_pengajuan']) . '</td>';
+            echo '<td>' . e($r['status_verifikasi']) . '</td>';
+            echo '<td>' . e($r['catatan_admin_akhir'] ?? $r['catatan_admin']) . '</td>';
+            echo '<td>' . e($r['tanggal_verifikasi']) . '</td>';
+            echo '</tr>';
+        }
+    } else {
+        echo '<tr><td colspan="8">Tidak ada data ditolak.</td></tr>';
+    }
+
+    echo '</tbody></table>';
+
+    echo '</body></html>';
+    exit;
 }
 
 /* =========================================================
@@ -763,11 +907,19 @@ include __DIR__ . '/header.php';
     ====================================================== -->
     <div class="card shadow-sm mb-5">
 
-        <div class="card-header bg-primary text-white">
+        <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center flex-wrap gap-2">
             <h5 class="mb-0">
                 <i class="bi bi-book"></i>
                 Persetujuan Akhir Buku ISBN
             </h5>
+
+            <a
+                href="publish_fasilitasi.php?export=excel_buku"
+                class="btn btn-light btn-sm"
+                title="Export daftar pengajuan Buku ISBN yang diterima dan ditolak ke Excel">
+                <i class="bi bi-file-earmark-excel"></i>
+                Export Excel
+            </a>
         </div>
 
         <div class="card-body">
@@ -872,7 +1024,7 @@ include __DIR__ . '/header.php';
         <div class="card-header bg-success text-white">
             <h5 class="mb-0">
                 <i class="bi bi-camera-video"></i>
-                Publikasi Video Digital
+                Persetujuan Akhir Konten Digital
             </h5>
         </div>
 

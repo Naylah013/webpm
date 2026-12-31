@@ -5,7 +5,7 @@ require_once __DIR__ . '/koneksi.php';
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 function e($value) {
-    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+    return htmlspecialchars((string)($value ?? ''), ENT_QUOTES, 'UTF-8');
 }
 
 function tanggalIndonesia($tanggal) {
@@ -19,12 +19,47 @@ function tanggalIndonesia($tanggal) {
 
     $time = strtotime($tanggal);
 
+    if (!$time) return '-';
+
     return date('j', $time) . ' ' .
         $bulan[(int)date('n', $time)] . ' ' .
         date('Y', $time);
 }
 
-// Ambil pengumuman yang sudah diterbitkan dan belum diarsipkan
+function statusPendaftaran($item) {
+    $today = date('Y-m-d');
+
+    if (($item['status'] ?? '') === 'ditutup') {
+        return 'ditutup';
+    }
+
+    if (!empty($item['tanggal_mulai']) &&
+        $today < $item['tanggal_mulai']) {
+        return 'belum_dibuka';
+    }
+
+    if (!empty($item['tanggal_selesai']) &&
+        $today > $item['tanggal_selesai']) {
+        return 'ditutup';
+    }
+
+    return 'dibuka';
+}
+
+function pengumumanKategori($daftar, $kategori) {
+    foreach ($daftar as $item) {
+        if (
+            $item['kategori'] === $kategori ||
+            $item['kategori'] === 'Semua'
+        ) {
+            return $item;
+        }
+    }
+
+    return null;
+}
+
+// Ambil seluruh pengumuman yang sudah diterbitkan.
 $sql = "
     SELECT *
     FROM pengumuman_fasilitasi
@@ -37,53 +72,38 @@ $sql = "
 $result = mysqli_query($koneksi, $sql);
 $pengumuman = mysqli_fetch_all($result, MYSQLI_ASSOC);
 
-// Pisahkan berdasarkan kategori
-$pengumuman_video = [];
-$pengumuman_buku = [];
+// Ambil pengaturan program dari dashboard admin.
+$pengaturan = [
+    'buku_isbn_aktif' => 1,
+    'video_digital_aktif' => 1
+];
 
-foreach ($pengumuman as $item) {
+$queryPengaturan = mysqli_query(
+    $koneksi,
+    "SELECT buku_isbn_aktif, video_digital_aktif
+     FROM pengaturan_fasilitasi
+     WHERE id = 1
+     LIMIT 1"
+);
 
-    if ($item['kategori'] === 'Video Digital' ||
-        $item['kategori'] === 'Semua') {
-        $pengumuman_video[] = $item;
-    }
-
-    if ($item['kategori'] === 'Buku ISBN' ||
-        $item['kategori'] === 'Semua') {
-        $pengumuman_buku[] = $item;
-    }
+if ($dataPengaturan = mysqli_fetch_assoc($queryPengaturan)) {
+    $pengaturan = array_merge($pengaturan, $dataPengaturan);
 }
 
-// Fungsi menentukan status periode
-function statusPendaftaran($item) {
-    $today = date('Y-m-d');
+$videoAktif = (int)$pengaturan['video_digital_aktif'] === 1;
+$bukuAktif = (int)$pengaturan['buku_isbn_aktif'] === 1;
 
-    if ($item['status'] === 'ditutup' ||
-        $today > $item['tanggal_selesai']) {
-        return 'ditutup';
-    }
+// Ambil pengumuman terbaru masing-masing program.
+$pengumuman_video = pengumumanKategori($pengumuman, 'Video Digital');
+$pengumuman_buku = pengumumanKategori($pengumuman, 'Buku ISBN');
 
-    if ($today < $item['tanggal_mulai']) {
-        return 'belum_dibuka';
-    }
+$status_video = $pengumuman_video
+    ? statusPendaftaran($pengumuman_video)
+    : null;
 
-    return 'dibuka';
-}
-
-// Tentukan pengumuman terbaru untuk banner
-$pengumuman_utama = null;
-
-foreach ($pengumuman as $item) {
-    if (statusPendaftaran($item) !== 'ditutup') {
-        $pengumuman_utama = $item;
-        break;
-    }
-}
-
-// Jika tidak ada pengumuman aktif, gunakan pengumuman terbaru
-if (!$pengumuman_utama && !empty($pengumuman)) {
-    $pengumuman_utama = $pengumuman[0];
-}
+$status_buku = $pengumuman_buku
+    ? statusPendaftaran($pengumuman_buku)
+    : null;
 ?>
 
 <!DOCTYPE html>
@@ -152,81 +172,6 @@ if (!$pengumuman_utama && !empty($pengumuman)) {
 
         .blog-posts {
             padding: 56px 0 96px;
-        }
-
-        .announce {
-            display: grid;
-            grid-template-columns: 1fr auto;
-            align-items: center;
-            gap: 28px;
-            background: #fff;
-            border: 1px solid var(--line);
-            border-left: 4px solid var(--brand);
-            border-radius: 14px;
-            padding: 26px 30px;
-            box-shadow: 0 12px 32px -18px rgba(15,23,42,.25);
-            margin-bottom: 56px;
-        }
-
-        .announce__body {
-            display: flex;
-            gap: 18px;
-            align-items: flex-start;
-        }
-
-        .announce__icon {
-            width: 46px;
-            height: 46px;
-            flex: 0 0 46px;
-            display: grid;
-            place-items: center;
-            border-radius: 10px;
-            background: var(--brand-tint);
-            color: var(--brand);
-            font-size: 1.35rem;
-        }
-
-        .announce__label {
-            font-size: .72rem;
-            font-weight: 700;
-            letter-spacing: .12em;
-            text-transform: uppercase;
-            color: var(--brand-600);
-            margin-bottom: 6px;
-        }
-
-        .announce__title {
-            font-family: 'Plus Jakarta Sans', sans-serif;
-            font-weight: 700;
-            font-size: 1.05rem;
-            color: var(--ink);
-        }
-
-        .announce__text {
-            color: var(--ink-soft);
-            font-size: .92rem;
-            line-height: 1.65;
-            margin: 0;
-        }
-
-        .btn-cta {
-            display: inline-flex;
-            align-items: center;
-            gap: .5rem;
-            background: var(--brand);
-            color: #fff;
-            border: 1px solid var(--brand);
-            border-radius: 8px;
-            padding: .7rem 1.25rem;
-            font-size: .9rem;
-            font-weight: 600;
-            text-decoration: none;
-            white-space: nowrap;
-        }
-
-        .btn-cta:hover {
-            background: var(--brand-600);
-            color: #fff;
         }
 
         .section-head {
@@ -341,12 +286,17 @@ if (!$pengumuman_utama && !empty($pengumuman)) {
         }
 
         .announcement-item {
-            padding: 15px 0;
+            padding: 20px 0;
             border-bottom: 1px solid var(--line);
+        }
+
+        .announcement-item:first-child {
+            padding-top: 0;
         }
 
         .announcement-item:last-child {
             border-bottom: 0;
+            padding-bottom: 0;
         }
 
         .announcement-item h5 {
@@ -360,6 +310,7 @@ if (!$pengumuman_utama && !empty($pengumuman)) {
             font-weight: 700;
             border-radius: 20px;
             padding: 5px 10px;
+            white-space: nowrap;
         }
 
         .status-open {
@@ -377,21 +328,38 @@ if (!$pengumuman_utama && !empty($pengumuman)) {
             color: #92400e;
         }
 
+        .status-disabled {
+            background: #e2e8f0;
+            color: #475569;
+        }
+
+        .facil-card.is-disabled {
+            background: #f8fafc;
+            border-color: #e2e8f0;
+            box-shadow: none;
+            transform: none;
+        }
+
+        .facil-card.is-disabled:hover {
+            transform: none;
+            box-shadow: none;
+        }
+
+        .facil-card.is-disabled .facil-card__icon,
+        .facil-card.is-disabled .facil-card__badge {
+            background: #e2e8f0;
+            color: #64748b;
+        }
+
+        .btn-ghost.is-disabled {
+            color: #64748b;
+            background: #e2e8f0;
+            border-color: #e2e8f0;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+
         @media(max-width:767.98px) {
-            .announce {
-                grid-template-columns: 1fr;
-                padding: 22px;
-            }
-
-            .announce__body {
-                flex-direction: column;
-            }
-
-            .announce .btn-cta {
-                width: 100%;
-                justify-content: center;
-            }
-
             .facil-card {
                 padding: 30px 24px;
             }
@@ -449,69 +417,6 @@ if (!$pengumuman_utama && !empty($pengumuman)) {
     <section class="blog-posts section">
         <div class="container">
 
-            <!-- PENGUMUMAN UTAMA DARI DATABASE -->
-            <div class="announce" data-aos="fade-up">
-
-                <div class="announce__body">
-                    <div class="announce__icon">
-                        <i class="bi bi-megaphone"></i>
-                    </div>
-
-                    <div>
-                        <div class="announce__label">Pengumuman Pendaftaran</div>
-
-                        <?php if ($pengumuman_utama): ?>
-
-                            <h5 class="announce__title">
-                                <?php echo e($pengumuman_utama['judul']); ?>
-                            </h5>
-
-                            <p class="announce__text">
-                                <?php echo nl2br(e($pengumuman_utama['deskripsi'])); ?>
-                            </p>
-
-                            <small class="text-muted d-block mt-2">
-                                Periode:
-                                <?php echo tanggalIndonesia($pengumuman_utama['tanggal_mulai']); ?>
-                                -
-                                <?php echo tanggalIndonesia($pengumuman_utama['tanggal_selesai']); ?>
-                            </small>
-
-                        <?php else: ?>
-
-                            <h5 class="announce__title">
-                                Belum Ada Pengumuman Pendaftaran
-                            </h5>
-
-                            <p class="announce__text">
-                                Informasi program fasilitasi akan ditampilkan
-                                setelah P4M menerbitkan pengumuman.
-                            </p>
-
-                        <?php endif; ?>
-                    </div>
-                </div>
-
-                <?php if ($pengumuman_utama): ?>
-                    <?php $status_utama = statusPendaftaran($pengumuman_utama); ?>
-
-                    <?php if ($status_utama === 'dibuka'): ?>
-                        <span class="status-label status-open">
-                            Pendaftaran Dibuka
-                        </span>
-                    <?php elseif ($status_utama === 'belum_dibuka'): ?>
-                        <span class="status-label status-wait">
-                            Segera Dibuka
-                        </span>
-                    <?php else: ?>
-                        <span class="status-label status-closed">
-                            Pendaftaran Ditutup
-                        </span>
-                    <?php endif; ?>
-                <?php endif; ?>
-
-            </div>
-
             <!-- DAFTAR PENGUMUMAN -->
             <div class="section-head" data-aos="fade-up">
                 <div class="section-head__eyebrow">Informasi Program</div>
@@ -529,44 +434,65 @@ if (!$pengumuman_utama && !empty($pengumuman)) {
                                     <?php $status = statusPendaftaran($item); ?>
 
                                     <div class="announcement-item">
+                                        <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
 
-                                        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+                                            <div class="flex-grow-1">
 
-                                            <div>
                                                 <h5><?php echo e($item['judul']); ?></h5>
 
                                                 <span class="badge bg-primary mb-2">
                                                     <?php echo e($item['kategori']); ?>
                                                 </span>
 
-                                                <p class="text-muted mb-1">
+                                                <p class="text-muted mb-2">
                                                     <?php echo nl2br(e($item['deskripsi'])); ?>
                                                 </p>
 
-                                                <small class="text-muted">
+                                                <small class="text-muted d-block">
                                                     Periode pendaftaran:
                                                     <?php echo tanggalIndonesia($item['tanggal_mulai']); ?>
                                                     -
                                                     <?php echo tanggalIndonesia($item['tanggal_selesai']); ?>
                                                 </small>
 
-                                                <?php if (!empty($item['persyaratan'])): ?>
-                                                    <details class="mt-2">
+                                                <?php if (!empty($item['persyaratan_file'])): ?>
+
+                                                    <?php
+                                                    $filePersyaratan = basename($item['persyaratan_file']);
+                                                    $urlPersyaratan = 'uploads/persyaratan_fasilitasi/' .
+                                                        rawurlencode($filePersyaratan);
+                                                    ?>
+
+                                                    <a
+                                                        href="<?php echo e($urlPersyaratan); ?>"
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        class="btn btn-sm btn-outline-primary mt-3"
+                                                    >
+                                                        <i class="bi bi-file-earmark-pdf me-1"></i>
+                                                        Lihat Persyaratan
+                                                    </a>
+
+                                                <?php elseif (!empty($item['persyaratan'])): ?>
+
+                                                    <details class="mt-3">
                                                         <summary class="text-primary" style="cursor:pointer">
-                                                            Lihat persyaratan
+                                                            Lihat Persyaratan
                                                         </summary>
 
-                                                        <p class="mt-2 text-muted">
+                                                        <p class="mt-2 mb-0 text-muted">
                                                             <?php echo nl2br(e($item['persyaratan'])); ?>
                                                         </p>
                                                     </details>
+
                                                 <?php endif; ?>
+
                                             </div>
 
                                             <div>
                                                 <?php if ($status === 'dibuka'): ?>
                                                     <span class="status-label status-open">
-                                                        Dibuka
+                                                        Pendaftaran Dibuka
                                                     </span>
                                                 <?php elseif ($status === 'belum_dibuka'): ?>
                                                     <span class="status-label status-wait">
@@ -574,13 +500,12 @@ if (!$pengumuman_utama && !empty($pengumuman)) {
                                                     </span>
                                                 <?php else: ?>
                                                     <span class="status-label status-closed">
-                                                        Ditutup
+                                                        Pendaftaran Ditutup
                                                     </span>
                                                 <?php endif; ?>
                                             </div>
 
                                         </div>
-
                                     </div>
 
                                 <?php endforeach; ?>
@@ -589,7 +514,9 @@ if (!$pengumuman_utama && !empty($pengumuman)) {
 
                                 <div class="text-center py-5">
                                     <i class="bi bi-megaphone fs-1 text-muted"></i>
+
                                     <h5 class="mt-3">Belum Ada Pengumuman</h5>
+
                                     <p class="text-muted mb-0">
                                         Silakan kunjungi kembali halaman ini
                                         untuk mendapatkan informasi program fasilitasi terbaru.
@@ -613,7 +540,7 @@ if (!$pengumuman_utama && !empty($pengumuman)) {
 
                 <!-- VIDEO DIGITAL -->
                 <div class="col-lg-6" data-aos="fade-up">
-                    <article class="facil-card facil-card--video">
+                    <article class="facil-card facil-card--video <?php echo !$videoAktif ? 'is-disabled' : ''; ?>">
 
                         <span class="facil-card__badge">
                             <i class="bi bi-camera-video"></i>
@@ -632,17 +559,59 @@ if (!$pengumuman_utama && !empty($pengumuman)) {
                             melalui YouTube atau diserahkan dalam bentuk berkas video.
                         </p>
 
-                        <a href="video_digital.php" class="btn-ghost">
-                            Lihat Selengkapnya
-                            <i class="bi bi-arrow-right"></i>
-                        </a>
+                        <?php if (!$videoAktif): ?>
+
+                            <span class="status-label status-disabled mb-3">
+                                <i class="bi bi-lock-fill me-1"></i>
+                                Program Tidak Tersedia
+                            </span>
+
+                            <span class="btn-ghost is-disabled">
+                                Pendaftaran Dinonaktifkan
+                                <i class="bi bi-lock"></i>
+                            </span>
+
+                        <?php else: ?>
+
+                            <?php if ($status_video === 'dibuka'): ?>
+
+                                <span class="status-label status-open mb-3">
+                                    Pendaftaran Dibuka
+                                </span>
+
+                            <?php elseif ($status_video === 'belum_dibuka'): ?>
+
+                                <span class="status-label status-wait mb-3">
+                                    Segera Dibuka
+                                </span>
+
+                            <?php elseif ($status_video === 'ditutup'): ?>
+
+                                <span class="status-label status-closed mb-3">
+                                    Pendaftaran Ditutup
+                                </span>
+
+                            <?php else: ?>
+
+                                <span class="status-label status-wait mb-3">
+                                    Belum Ada Pengumuman
+                                </span>
+
+                            <?php endif; ?>
+
+                            <a href="video_digital.php" class="btn-ghost">
+                                Lihat Selengkapnya
+                                <i class="bi bi-arrow-right"></i>
+                            </a>
+
+                        <?php endif; ?>
 
                     </article>
                 </div>
 
                 <!-- BUKU ISBN -->
                 <div class="col-lg-6" data-aos="fade-up" data-aos-delay="80">
-                    <article class="facil-card facil-card--book">
+                    <article class="facil-card facil-card--book <?php echo !$bukuAktif ? 'is-disabled' : ''; ?>">
 
                         <span class="facil-card__badge">
                             <i class="bi bi-journal-bookmark"></i>
@@ -661,10 +630,52 @@ if (!$pengumuman_utama && !empty($pengumuman)) {
                             tenaga kependidikan di lingkungan Politeknik Negeri Batam.
                         </p>
 
-                        <a href="buku_isbn.php" class="btn-ghost">
-                            Lihat Selengkapnya
-                            <i class="bi bi-arrow-right"></i>
-                        </a>
+                        <?php if (!$bukuAktif): ?>
+
+                            <span class="status-label status-disabled mb-3">
+                                <i class="bi bi-lock-fill me-1"></i>
+                                Program Tidak Tersedia
+                            </span>
+
+                            <span class="btn-ghost is-disabled">
+                                Pendaftaran Dinonaktifkan
+                                <i class="bi bi-lock"></i>
+                            </span>
+
+                        <?php else: ?>
+
+                            <?php if ($status_buku === 'dibuka'): ?>
+
+                                <span class="status-label status-open mb-3">
+                                    Pendaftaran Dibuka
+                                </span>
+
+                            <?php elseif ($status_buku === 'belum_dibuka'): ?>
+
+                                <span class="status-label status-wait mb-3">
+                                    Segera Dibuka
+                                </span>
+
+                            <?php elseif ($status_buku === 'ditutup'): ?>
+
+                                <span class="status-label status-closed mb-3">
+                                    Pendaftaran Ditutup
+                                </span>
+
+                            <?php else: ?>
+
+                                <span class="status-label status-wait mb-3">
+                                    Belum Ada Pengumuman
+                                </span>
+
+                            <?php endif; ?>
+
+                            <a href="buku_isbn.php" class="btn-ghost">
+                                Lihat Selengkapnya
+                                <i class="bi bi-arrow-right"></i>
+                            </a>
+
+                        <?php endif; ?>
 
                     </article>
                 </div>

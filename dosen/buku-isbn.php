@@ -9,6 +9,19 @@ if (empty($_SESSION['csrf_buku_isbn'])) {
 
 date_default_timezone_set('Asia/Jakarta');
 
+// Status program Buku ISBN mengikuti pengaturan yang dikendalikan Admin.
+$programBukuAktif = true;
+try {
+    $cekPengaturan = mysqli_query($koneksi, "SELECT buku_isbn_aktif FROM pengaturan_fasilitasi WHERE id = 1 LIMIT 1");
+    if ($cekPengaturan && mysqli_num_rows($cekPengaturan) > 0) {
+        $pengaturanBuku = mysqli_fetch_assoc($cekPengaturan);
+        $programBukuAktif = (int)($pengaturanBuku['buku_isbn_aktif'] ?? 0) === 1;
+    }
+} catch (Throwable $e) {
+    error_log('Gagal membaca pengaturan Buku ISBN: ' . $e->getMessage());
+    $programBukuAktif = false;
+}
+
 // ============================================================
 // PENGUNCIAN FORMULIR BERDASARKAN PENGUMUMAN ADMIN
 // ============================================================
@@ -94,6 +107,11 @@ try {
     error_log('Error penguncian Buku ISBN: ' . $e->getMessage());
     $pendaftaranDibuka = false;
     $alasanKunci = 'Sistem tidak dapat memverifikasi status pendaftaran. Silakan hubungi Admin P4M.';
+}
+
+if (!$programBukuAktif) {
+    $pendaftaranDibuka = false;
+    $alasanKunci = 'Program Fasilitasi Buku Ber-ISBN sedang dinonaktifkan oleh Admin.';
 }
 
 include 'sidebar.php';
@@ -519,15 +537,7 @@ include 'sidebar.php';
                     </div>
                 </div>
 
-                <div class="row mb-2">
-                    <div class="col-md-4 fw-semibold">Gelar Akademik</div>
-                    <div class="col-md-8">
-                        <input type="text" id="in_gelar" class="form-control required-field"
-                            onkeyup="syncData()" oninput="syncData()" data-group="A">
-                    </div>
-                </div>
-
-                <div class="row mb-2">
+                                <div class="row mb-2">
                     <div class="col-md-4 fw-semibold">NIDN/NIDK/NIP/NIK</div>
                     <div class="col-md-8">
                         <input type="text" id="in_nidn" class="form-control required-field"
@@ -535,15 +545,7 @@ include 'sidebar.php';
                     </div>
                 </div>
 
-                <div class="row mb-2">
-                    <div class="col-md-4 fw-semibold">Nama penulis lengkap</div>
-                    <div class="col-md-8">
-                        <input type="text" id="in_penulis" class="form-control required-field"
-                            onkeyup="syncData()" oninput="syncData()" data-group="A">
-                    </div>
-                </div>
-
-                <div class="row mb-3">
+                                <div class="row mb-3">
                     <div class="col-md-4 fw-semibold">Judul Naskah</div>
                     <div class="col-md-8">
                         <input type="text" id="in_judul" class="form-control required-field"
@@ -560,7 +562,7 @@ include 'sidebar.php';
                 </div>
 
                 <div class="row mb-4">
-                    <div class="col-md-4 fw-semibold">Sumber pembelajaran mata kuliah</div>
+                    <div class="col-md-4 fw-semibold">Sumber untuk pembelajaran mata kuliah apa?</div>
                     <div class="col-md-8">
                         <input type="text" id="in_sumber" class="form-control required-field"
                             onkeyup="syncData()" oninput="syncData()" data-group="A">
@@ -962,11 +964,7 @@ include 'sidebar.php';
         <div class="print-value" id="out_A_nama"></div>
     </div>
 
-    <div class="print-row">
-        <div class="print-label">Gelar Akademik</div>
-        <div class="print-colon">:</div>
-        <div class="print-value" id="out_A_gelar"></div>
-    </div>
+
 
     <div class="print-row">
         <div class="print-label">NIDN/NIDK/NIP/NIK</div>
@@ -974,11 +972,7 @@ include 'sidebar.php';
         <div class="print-value" id="out_A_nidn"></div>
     </div>
 
-    <div class="print-row">
-        <div class="print-label">Nama penulis lengkap</div>
-        <div class="print-colon">:</div>
-        <div class="print-value" id="out_A_penulis"></div>
-    </div>
+
 
     <br>
 
@@ -1177,188 +1171,41 @@ function getTanggalHariIni() {
 
 function addPenulisB() {
     penulisBCounter++;
-
     const id = penulisBCounter;
-
     const isKetua = document.querySelectorAll('.penulis-b-card').length === 0;
-    const optionalMember = !isKetua;
-
     const card = document.createElement('div');
-
     card.className = 'member-card penulis-b-card';
     card.dataset.id = id;
 
-    card.innerHTML = `
-        ${!isKetua ? `
-            <button type="button"
-                class="btn btn-sm btn-outline-danger btn-remove-member"
-                onclick="removePenulisB(${id})">
-                <i class="bi bi-x-lg"></i>
-            </button>
-        ` : ''}
-
-        <div class="d-flex align-items-center mb-2">
-            <span class="badge-utama me-2">
-                ${isKetua ? 'KETUA / PENULIS UTAMA' : 'ANGGOTA'}
-            </span>
-            <span class="text-muted small">Penulis B #${id}</span>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">Nama Lengkap</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-nama ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">Gelar Akademik</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-gelar ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">NIDN/NIDK/NIP/NIK</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-nidn ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">Alamat Rumah</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-alamat ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">No HP</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-hp ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">Email</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-email ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">Alamat Kantor</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-kantor ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-3">
-            <div class="col-md-4 fw-semibold">Telepon Kantor</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-telp"
-                    onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <label class="fw-bold mb-2">Riwayat Pendidikan</label>
-
-        <table class="table table-bordered mb-3">
-            <tr>
-                <th>Jenjang</th>
-                <th>Tahun Lulus</th>
-                <th>Perguruan Tinggi</th>
-                <th>Bidang Spesialisasi</th>
-            </tr>
-
-            <tr>
-                <td>S-1</td>
-                <td><input type="text" class="form-control p-s1t ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-s1p ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-s1b ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-
-            <tr>
-                <td>S-2</td>
-                <td><input type="text" class="form-control p-s2t"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-s2p"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-s2b"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-
-            <tr>
-                <td>S-3</td>
-                <td><input type="text" class="form-control p-s3t"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-s3p"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-s3b"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-        </table>
-
-        <label class="fw-bold mb-2">Mata Kuliah yang Diampu 3 Tahun Terakhir</label>
-
-        <table class="table table-bordered mb-2">
-            <tr>
-                <th>No</th>
-                <th>Nama Mata Kuliah</th>
-                <th>Strata</th>
-            </tr>
-
-            <tr>
-                <td>1</td>
-                <td><input type="text" class="form-control p-mk1 ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-mk1s ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-
-            <tr>
-                <td>2</td>
-                <td><input type="text" class="form-control p-mk2"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-mk2s"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-
-            <tr>
-                <td>3</td>
-                <td><input type="text" class="form-control p-mk3"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-mk3s"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-
-            <tr>
-                <td>4</td>
-                <td><input type="text" class="form-control p-mk4"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-mk4s"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-        </table>
-
-
-    `;
-
+    if (!isKetua) {
+        card.innerHTML = `
+            <button type="button" class="btn btn-sm btn-outline-danger btn-remove-member" onclick="removePenulisB(${id})"><i class="bi bi-x-lg"></i></button>
+            <div class="d-flex align-items-center mb-3"><span class="badge-utama me-2">ANGGOTA</span><span class="text-muted small">Anggota #${id - 1}</span></div>
+            <div class="row g-3">
+                <div class="col-md-4"><label class="form-label">Nama</label><input type="text" class="form-control p-nama" oninput="syncData()"></div>
+                <div class="col-md-4"><label class="form-label">NIK</label><input type="text" class="form-control p-nidn" oninput="syncData()"></div>
+                <div class="col-md-4"><label class="form-label">Bidang Keilmuan</label><input type="text" class="form-control p-bidang-anggota" oninput="syncData()"></div>
+            </div>`;
+    } else {
+        card.innerHTML = `
+            <div class="d-flex align-items-center mb-3"><span class="badge-utama me-2">PENGUSUL / PENULIS UTAMA</span><span class="text-muted small">Biodata Pengusul</span></div>
+            <div class="row mb-2"><div class="col-md-4 fw-semibold">Nama Lengkap</div><div class="col-md-8"><input type="text" class="form-control p-nama required-field" data-group="B" oninput="syncData()"></div></div>
+            <div class="row mb-2"><div class="col-md-4 fw-semibold">NIDN/NIDK/NIP/NIK</div><div class="col-md-8"><input type="text" class="form-control p-nidn required-field" data-group="B" oninput="syncData()"></div></div>
+            <div class="row mb-2"><div class="col-md-4 fw-semibold">Alamat Rumah</div><div class="col-md-8"><input type="text" class="form-control p-alamat required-field" data-group="B" oninput="syncData()"></div></div>
+            <div class="row mb-2"><div class="col-md-4 fw-semibold">No HP</div><div class="col-md-8"><input type="text" class="form-control p-hp required-field" data-group="B" oninput="syncData()"></div></div>
+            <div class="row mb-2"><div class="col-md-4 fw-semibold">Email</div><div class="col-md-8"><input type="email" class="form-control p-email required-field" data-group="B" oninput="syncData()"></div></div>
+            <div class="row mb-2"><div class="col-md-4 fw-semibold">Alamat Kantor</div><div class="col-md-8"><input type="text" class="form-control p-kantor required-field" data-group="B" oninput="syncData()"></div></div>
+            <div class="row mb-3"><div class="col-md-4 fw-semibold">Telepon Kantor</div><div class="col-md-8"><input type="text" class="form-control p-telp" oninput="syncData()"></div></div>
+            <label class="fw-bold mb-2">Riwayat Pendidikan</label>
+            <table class="table table-bordered mb-3"><tr><th>Jenjang</th><th>Tahun Lulus</th><th>Perguruan Tinggi</th><th>Bidang Keilmuan</th></tr>
+            ${['S-1','S-2','S-3'].map((jenjang,i)=>`<tr><td>${jenjang}</td><td><input type="text" class="form-control p-s${i+1}t ${i===0?'required-field':''}" ${i===0?'data-group="B"':''} oninput="syncData()"></td><td><input type="text" class="form-control p-s${i+1}p ${i===0?'required-field':''}" ${i===0?'data-group="B"':''} oninput="syncData()"></td><td><input type="text" class="form-control p-s${i+1}b ${i===0?'required-field':''}" ${i===0?'data-group="B"':''} oninput="syncData()"></td></tr>`).join('')}</table>
+            <label class="fw-bold mb-2">Mata Kuliah yang Diampu 3 Tahun Terakhir</label>
+            <table class="table table-bordered mb-2"><tr><th>No</th><th>Nama Mata Kuliah</th><th>Strata</th></tr>
+            ${[1,2,3,4].map(i=>`<tr><td>${i}</td><td><input type="text" class="form-control p-mk${i}" ${i===1?'required':''} oninput="syncData()"></td><td><select class="form-select p-mk${i}s" ${i===1?'required':''} onchange="syncData()"><option value="">Pilih strata</option><option>D2</option><option>D3</option><option>D4</option><option>S1</option><option>S2 (Magister Terapan/Magister)</option><option>S3 (Doktor)</option></select></td></tr>`).join('')}</table>`;
+    }
     document.getElementById('penulisBList').appendChild(card);
-
     syncData();
 }
-
 
 function removePenulisB(id) {
     Swal.fire({
@@ -1416,20 +1263,20 @@ function addRow(type) {
             <div class="row g-2">
                 <div class="col-md-2">
                     <label class="form-label small">Tahun</label>
-                    <input type="text" class="form-control r-pen-t required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pen-t"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-6">
                     <label class="form-label small">Topik/Judul</label>
-                    <input type="text" class="form-control r-pen-j required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pen-j"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-4">
                     <label class="form-label small">Sumber Dana</label>
-                    <input type="text" class="form-control r-pen-d required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pen-d"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
             </div>
         `;
@@ -1458,38 +1305,38 @@ function addRow(type) {
             <div class="row g-2">
                 <div class="col-md-3">
                     <label class="form-label small">Nama Penulis</label>
-                    <input type="text" class="form-control r-pub-p required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pub-p"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-1">
                     <label class="form-label small">Tahun</label>
-                    <input type="text" class="form-control r-pub-t required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pub-t"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-3">
                     <label class="form-label small">Judul Artikel</label>
-                    <input type="text" class="form-control r-pub-j required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pub-j"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-2">
                     <label class="form-label small">Nama Berkala</label>
-                    <input type="text" class="form-control r-pub-b required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pub-b"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-1">
                     <label class="form-label small">Vol/Hal</label>
-                    <input type="text" class="form-control r-pub-v required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pub-v"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-2">
                     <label class="form-label small">Akreditasi</label>
-                    <input type="text" class="form-control r-pub-a required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pub-a"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
             </div>
         `;
@@ -1518,32 +1365,32 @@ function addRow(type) {
             <div class="row g-2">
                 <div class="col-md-3">
                     <label class="form-label small">Nama Penulis</label>
-                    <input type="text" class="form-control r-buk-p required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-buk-p"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-3">
                     <label class="form-label small">Judul Buku</label>
-                    <input type="text" class="form-control r-buk-j required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-buk-j"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-1">
                     <label class="form-label small">Tahun</label>
-                    <input type="text" class="form-control r-buk-t required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-buk-t"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-2">
                     <label class="form-label small">Penerbit</label>
-                    <input type="text" class="form-control r-buk-pt required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-buk-pt"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-3">
                     <label class="form-label small">ISBN</label>
-                    <input type="text" class="form-control r-buk-i required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-buk-i"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
             </div>
         `;
@@ -1626,14 +1473,8 @@ function syncData() {
     document.getElementById('out_A_nama').innerText =
         document.getElementById('in_nama').value;
 
-    document.getElementById('out_A_gelar').innerText =
-        document.getElementById('in_gelar').value;
-
     document.getElementById('out_A_nidn').innerText =
         document.getElementById('in_nidn').value;
-
-    document.getElementById('out_A_penulis').innerText =
-        document.getElementById('in_penulis').value;
 
     document.getElementById('out_A_judul').innerText =
         document.getElementById('in_judul').value;
@@ -1709,7 +1550,7 @@ function syncData() {
             : '<s>bebas dari plagiarisme</s> (tidak dinyatakan)';
     }
 
-    // Nama, gelar, dan nomor identitas pengusul disalin ke penulis utama di Lampiran B.
+    // Nama dan nomor identitas pengusul disalin ke penulis utama di Lampiran B.
     const firstAuthor = document.querySelector('.penulis-b-card');
     if (firstAuthor) {
         const syncAuthorField = (selector, sourceId) => {
@@ -1725,7 +1566,6 @@ function syncData() {
         };
 
         syncAuthorField('.p-nama', 'in_nama');
-        syncAuthorField('.p-gelar', 'in_gelar');
         syncAuthorField('.p-nidn', 'in_nidn');
     }
 
@@ -1742,337 +1582,79 @@ function syncData() {
 ============================================================ */
 
 function generatePrintB() {
-
     const container = document.getElementById('print-area-B');
+    const cards = Array.from(document.querySelectorAll('.penulis-b-card'));
+    if (!container || !cards.length) return;
+    const ketua = cards[0];
+    const get = (cls) => ketua.querySelector('.' + cls)?.value?.trim() || '';
 
-    container.innerHTML = '';
+    const rows = (selector, classes, emptyCols) => {
+        const out = Array.from(document.querySelectorAll(selector)).map(row => classes.map(c => row.querySelector(c)?.value?.trim() || ''))
+            .filter(values => values.some(Boolean));
+        return out.length ? out.map(values => `<tr>${values.map(v=>`<td>${escapeHtml(v)}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${emptyCols}">&nbsp;</td></tr>`;
+    };
 
-    const penulisCards = document.querySelectorAll('.penulis-b-card');
+    // Daftar Anggota Penulis (dipindah ke bawah Riwayat Pendidikan)
+    const anggota = cards.slice(1).filter(c => c.querySelector('.p-nama')?.value.trim()).map((c,i)=>`<tr><td>${i+1}</td><td>${escapeHtml(c.querySelector('.p-nama')?.value || '')}</td><td>${escapeHtml(c.querySelector('.p-nidn')?.value || '')}</td><td>${escapeHtml(c.querySelector('.p-bidang-anggota')?.value || '')}</td></tr>`).join('') || '<tr><td colspan="4">Tidak ada anggota.</td></tr>';
 
-    if (penulisCards.length === 0) {
-        container.innerHTML = '<p>Belum ada data penulis.</p>';
-        return;
-    }
+    const pendidikan = ['1','2','3'].map(n=>`<tr><td>S-${n}</td><td>${escapeHtml(get('p-s'+n+'t'))}</td><td>${escapeHtml(get('p-s'+n+'p'))}</td><td>${escapeHtml(get('p-s'+n+'b'))}</td></tr>`).join('');
 
-    penulisCards.forEach((card, idx) => {
+    const mk = [1,2,3,4].map(n=>`<tr><td>${n}</td><td>${escapeHtml(get('p-mk'+n))}</td><td>${escapeHtml(get('p-mk'+n+'s'))}</td></tr>`).join('');
 
-        if (idx > 0 && !card.querySelector('.p-nama')?.value.trim()) return;
+    let qr='';
+    const qrBox=document.getElementById('tte_qrcode_B');
+    const img=qrBox?.querySelector('img');
+    const canvas=qrBox?.querySelector('canvas');
+    if(img?.src) qr=`<img src="${img.src}" style="width:70px;height:70px;object-fit:contain;display:block;margin:6px auto;">`;
+    else if(canvas) qr=`<img src="${canvas.toDataURL('image/png')}" style="width:70px;height:70px;object-fit:contain;display:block;margin:6px auto;">`;
 
-        const block = document.createElement('div');
+    const tgl=getTanggalHariIni();
 
-        if (idx > 0) {
-            const pageBreak = document.createElement('div');
-            pageBreak.className = 'page-break';
-            block.appendChild(pageBreak);
-        }
-
-        const get = (cls) => {
-            const el = card.querySelector('.' + cls);
-            return el ? el.value : '';
-        };
-
-        // RIWAYAT PENELITIAN
-        let penRows = '';
-
-        document.querySelectorAll('#penelitianList .dynamic-row').forEach((r) => {
-
-            const tahun = r.querySelector('.r-pen-t')?.value || '';
-            const judul = r.querySelector('.r-pen-j')?.value || '';
-            const dana = r.querySelector('.r-pen-d')?.value || '';
-
-            if (tahun || judul || dana) {
-                penRows += `
-                    <tr>
-                        <td>${escapeHtml(tahun)}</td>
-                        <td>${escapeHtml(judul)}</td>
-                        <td>${escapeHtml(dana)}</td>
-                    </tr>
-                `;
-            }
-        });
-
-        if (!penRows) {
-            penRows = '<tr><td>&nbsp;</td><td></td><td></td></tr>';
-        }
-
-        // RIWAYAT PUBLIKASI
-        let pubRows = '';
-
-        document.querySelectorAll('#publikasiList .dynamic-row').forEach((r) => {
-
-            const penulis = r.querySelector('.r-pub-p')?.value || '';
-            const tahun = r.querySelector('.r-pub-t')?.value || '';
-            const judul = r.querySelector('.r-pub-j')?.value || '';
-            const berkala = r.querySelector('.r-pub-b')?.value || '';
-            const volume = r.querySelector('.r-pub-v')?.value || '';
-            const akreditasi = r.querySelector('.r-pub-a')?.value || '';
-
-            if (penulis || judul) {
-                pubRows += `
-                    <tr>
-                        <td>${escapeHtml(penulis)}</td>
-                        <td>${escapeHtml(tahun)}</td>
-                        <td>${escapeHtml(judul)}</td>
-                        <td>${escapeHtml(berkala)}</td>
-                        <td>${escapeHtml(volume)}</td>
-                        <td>${escapeHtml(akreditasi)}</td>
-                    </tr>
-                `;
-            }
-        });
-
-        if (!pubRows) {
-            pubRows = '<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr>';
-        }
-
-        // RIWAYAT BUKU
-        let bukRows = '';
-
-        document.querySelectorAll('#bukuList .dynamic-row').forEach((r) => {
-
-            const penulis = r.querySelector('.r-buk-p')?.value || '';
-            const judul = r.querySelector('.r-buk-j')?.value || '';
-            const tahun = r.querySelector('.r-buk-t')?.value || '';
-            const penerbit = r.querySelector('.r-buk-pt')?.value || '';
-            const isbn = r.querySelector('.r-buk-i')?.value || '';
-
-            if (penulis || judul) {
-                bukRows += `
-                    <tr>
-                        <td>${escapeHtml(penulis)}</td>
-                        <td>${escapeHtml(judul)}</td>
-                        <td>${escapeHtml(tahun)}</td>
-                        <td>${escapeHtml(penerbit)}</td>
-                        <td>${escapeHtml(isbn)}</td>
-                    </tr>
-                `;
-            }
-        });
-
-        if (!bukRows) {
-            bukRows = '<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td></tr>';
-        }
-
-        const label = idx === 0 ? 'PENULIS UTAMA' : `ANGGOTA ${idx}`;
-
-        let qrImgHtml = '';
-        const qrContainer = document.getElementById('tte_qrcode_B');
-        if (qrContainer) {
-            const img = qrContainer.querySelector('img');
-            const canvas = qrContainer.querySelector('canvas');
-            if (img && img.src) {
-                qrImgHtml = `<img src="${img.src}" style="width:60px;height:60px;object-fit:contain;margin:5px 0;">`;
-            } else if (canvas) {
-                qrImgHtml = `<img src="${canvas.toDataURL('image/png')}" style="width:60px;height:60px;object-fit:contain;margin:5px 0;">`;
-            }
-        }
-        const namaPenandatanganB = document.getElementById('tte_nama_B')?.value.trim() || get('p-nama');
-
-        block.innerHTML += `
-            <div class="print-title" style="text-align:center; margin-bottom:15px;">
-                LAMPIRAN B<br><br>
-                BIODATA PENULIS *<br>
-                PROGRAM FASILITASI PENERBITAN BUKU Ber-ISBN<br>
-                <small style="font-size:9pt;">(${label})</small>
-            </div>
-
-            <div class="print-row">
-                <div class="print-label">Nama Lengkap</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-nama'))}</div>
-            </div>
-
-            <div class="print-row">
-                <div class="print-label">Gelar Akademik</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-gelar'))}</div>
-            </div>
-
-            <div class="print-row">
-                <div class="print-label">NIDN/NIDK/NIP/NIK</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-nidn'))}</div>
-            </div>
-
-            <div class="print-row">
-                <div class="print-label">Alamat Rumah</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-alamat'))}</div>
-            </div>
-
-            <br>
-
-            <div class="print-row">
-                <div class="print-label">Nomor telepon/hp</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-hp'))}</div>
-            </div>
-
-            <div class="print-row">
-                <div class="print-label"><i>email</i></div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-email'))}</div>
-            </div>
-
-            <div class="print-row">
-                <div class="print-label">Alamat Kantor</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-kantor'))}</div>
-            </div>
-
-            <br>
-
-            <div class="print-row">
-                <div class="print-label">Telepon Kantor</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-telp'))}</div>
-            </div>
-
-            <br>
-
-            <p style="font-weight:bold; margin-bottom:5px;">Riwayat Pendidikan</p>
-
-            <table class="print-table">
-                <tr>
-                    <th width="20%">Jenjang</th>
-                    <th width="20%">Tahun Lulus</th>
-                    <th>Perguruan Tinggi</th>
-                    <th>Bidang Spesialisasi</th>
-                </tr>
-
-                <tr>
-                    <td>S-1</td>
-                    <td>${escapeHtml(get('p-s1t'))}</td>
-                    <td>${escapeHtml(get('p-s1p'))}</td>
-                    <td>${escapeHtml(get('p-s1b'))}</td>
-                </tr>
-
-                <tr>
-                    <td>S-2</td>
-                    <td>${escapeHtml(get('p-s2t'))}</td>
-                    <td>${escapeHtml(get('p-s2p'))}</td>
-                    <td>${escapeHtml(get('p-s2b'))}</td>
-                </tr>
-
-                <tr>
-                    <td>S-3</td>
-                    <td>${escapeHtml(get('p-s3t'))}</td>
-                    <td>${escapeHtml(get('p-s3p'))}</td>
-                    <td>${escapeHtml(get('p-s3b'))}</td>
-                </tr>
-            </table>
-
-            <p style="font-weight:bold; margin-bottom:5px;">
-                Nama Mata Kuliah yang Diampu 3 tahun terakhir
+    /* TTD: QR di atas nama, nama di bawah QR, semuanya rata tengah dalam blok TTD. */
+    const blokTtd = `
+        <div class="ttd-area" style="margin-top:20px;float:right;width:260px;text-align:center;break-inside:avoid;page-break-inside:avoid;">
+            <p style="margin:0 0 4px 0;">Batam, ${tgl}<br>Pengusul,</p>
+            ${qr || '<div style="height:70px;"></div>'}
+            <p style="border-top:1px solid #000;display:inline-block;padding:2px 20px 0 20px;margin-top:4px;font-weight:bold;">
+                ( ${escapeHtml(get('p-nama'))} )
             </p>
+        </div>
+        <div style="clear:both"></div>
+    `;
 
-            <table class="print-table">
-                <tr>
-                    <th width="5%">No</th>
-                    <th>Nama Mata Kuliah</th>
-                    <th width="20%">Strata</th>
-                </tr>
+    container.innerHTML = `
+      <div class="print-title">LAMPIRAN B<br><br>BIODATA PENULIS<br>PROGRAM FASILITASI PENERBITAN BUKU BER-ISBN</div>
 
-                <tr>
-                    <td style="text-align:center;">1</td>
-                    <td>${escapeHtml(get('p-mk1'))}</td>
-                    <td>${escapeHtml(get('p-mk1s'))}</td>
-                </tr>
+      <p style="font-weight:bold">Biodata Pengusul / Penulis Utama</p>
+      <div class="print-row"><div class="print-label">Nama Lengkap</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-nama'))}</div></div>
+      <div class="print-row"><div class="print-label">NIDN/NIDK/NIP/NIK</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-nidn'))}</div></div>
+      <div class="print-row"><div class="print-label">Alamat Rumah</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-alamat'))}</div></div>
+      <div class="print-row"><div class="print-label">Nomor telepon/HP</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-hp'))}</div></div>
+      <div class="print-row"><div class="print-label">Email</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-email'))}</div></div>
+      <div class="print-row"><div class="print-label">Alamat Kantor</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-kantor'))}</div></div>
+      <div class="print-row"><div class="print-label">Telepon Kantor</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-telp'))}</div></div>
 
-                <tr>
-                    <td style="text-align:center;">2</td>
-                    <td>${escapeHtml(get('p-mk2'))}</td>
-                    <td>${escapeHtml(get('p-mk2s'))}</td>
-                </tr>
+      <p style="font-weight:bold;margin-top:12px;">Riwayat Pendidikan</p>
+      <table class="print-table"><tr><th>Jenjang</th><th>Tahun Lulus</th><th>Perguruan Tinggi</th><th>Bidang Keilmuan</th></tr>${pendidikan}</table>
 
-                <tr>
-                    <td style="text-align:center;">3</td>
-                    <td>${escapeHtml(get('p-mk3'))}</td>
-                    <td>${escapeHtml(get('p-mk3s'))}</td>
-                </tr>
+      <p style="font-weight:bold;margin-top:12px;">Daftar Anggota Penulis</p>
+      <table class="print-table"><tr><th>No</th><th>Nama</th><th>NIK</th><th>Bidang Keilmuan</th></tr>${anggota}</table>
 
-                <tr>
-                    <td style="text-align:center;">4</td>
-                    <td>${escapeHtml(get('p-mk4'))}</td>
-                    <td>${escapeHtml(get('p-mk4s'))}</td>
-                </tr>
-            </table>
+      <p style="font-weight:bold;margin-top:12px;">Mata Kuliah yang Diampu 3 Tahun Terakhir</p>
+      <table class="print-table"><tr><th>No</th><th>Nama Mata Kuliah</th><th>Strata</th></tr>${mk}</table>
 
-            <p style="font-weight:bold; margin-bottom:5px;">
-                Pengalaman Penelitian 5 Tahun Terakhir
-            </p>
+      <p style="font-weight:bold">Pengalaman Penelitian 5 Tahun Terakhir</p>
+      <table class="print-table"><tr><th>Tahun</th><th>Topik/Judul</th><th>Sumber Dana</th></tr>${rows('#penelitianList .dynamic-row',['.r-pen-t','.r-pen-j','.r-pen-d'],3)}</table>
 
-            <table class="print-table">
-                <tr>
-                    <th width="15%">Tahun</th>
-                    <th>Topik/Judul Penelitian</th>
-                    <th width="25%">Sumber Dana</th>
-                </tr>
-                ${penRows}
-            </table>
+      <p style="font-weight:bold">Pengalaman Publikasi 5 Tahun Terakhir</p>
+      <table class="print-table"><tr><th>Nama Penulis</th><th>Tahun</th><th>Judul Artikel</th><th>Nama Berkala</th><th>Volume/Halaman</th><th>Akreditasi</th></tr>${rows('#publikasiList .dynamic-row',['.r-pub-p','.r-pub-t','.r-pub-j','.r-pub-b','.r-pub-v','.r-pub-a'],6)}</table>
 
-            <p style="font-weight:bold; margin-bottom:5px;">
-                Pengalaman Publikasi di Berkala Ilmiah 5 Tahun Terakhir
-                (tidak termasuk prosiding seminar)
-            </p>
+      <p style="font-weight:bold">Pengalaman Penerbitan Buku 10 Tahun Terakhir</p>
+      <table class="print-table"><tr><th>Nama Penulis</th><th>Judul Buku</th><th>Tahun</th><th>Penerbit</th><th>ISBN</th></tr>${rows('#bukuList .dynamic-row',['.r-buk-p','.r-buk-j','.r-buk-t','.r-buk-pt','.r-buk-i'],5)}</table>
 
-            <table class="print-table">
-                <tr>
-                    <th>Nama(-nama)<br>penulis</th>
-                    <th>Tahun<br>terbit</th>
-                    <th>Judul<br>artikel</th>
-                    <th>Nama<br>berkala</th>
-                    <th>Volume<br>dan<br>halaman</th>
-                    <th>Status<br>akreditasi</th>
-                </tr>
-                ${pubRows}
-            </table>
-
-            <p style="font-weight:bold; margin-bottom:5px;">
-                Pengalaman Penerbitan Buku 10 Tahun Terakhir
-            </p>
-
-            <table class="print-table">
-                <tr>
-                    <th>Nama(-nama)<br>penulis</th>
-                    <th>Judul Buku</th>
-                    <th width="10%">Tahun</th>
-                    <th>Penerbit</th>
-                    <th>ISBN</th>
-                </tr>
-                ${bukRows}
-            </table>
-
-            <p style="font-size:9pt; margin-top:10px;">
-                Catatan:<br>
-                *Biodata wajib diisi dengan lengkap dan benar
-            </p>
-
-            <div class="ttd-area"
-                style="margin-top:15px; float:right; width:250px; text-align:center;">
-
-                <p>
-                    Batam, ${getTanggalHariIni()}<br>
-                    Pengusul,
-                </p>
-
-                ${qrImgHtml
-                    ? `<div style="height:60px; margin:5px 0;">${qrImgHtml}</div>`
-                    : '<br><br><br>'
-                }
-
-                <p style="border-top:1px solid #000; display:inline-block; padding:0 20px;">
-                    ( ${escapeHtml(namaPenandatanganB)} )
-                </p>
-            </div>
-
-            <div style="clear:both;"></div>
-        `;
-
-        container.appendChild(block);
-    });
+      ${blokTtd}
+    `;
 }
-
 
 /* ============================================================
    ESCAPE HTML
@@ -2584,9 +2166,7 @@ function prepareSubmission() {
     // DATA LAMPIRAN A
     const lampiranA = {
         nama_lengkap: getValue('in_nama'),
-        gelar_akademik: getValue('in_gelar'),
         nidn_nidk_nip_nik: getValue('in_nidn'),
-        nama_penulis_lengkap: getValue('in_penulis'),
         judul_naskah: getValue('in_judul'),
         bidang_ilmu: getValue('in_bidang'),
         sumber_pembelajaran: getValue('in_sumber'),
@@ -2618,8 +2198,8 @@ function prepareSubmission() {
                 : 'Anggota',
 
             nama: value('.p-nama'),
-            gelar: value('.p-gelar'),
             nidn: value('.p-nidn'),
+            bidang_keilmuan: value('.p-bidang-anggota'),
             alamat_rumah: value('.p-alamat'),
             no_hp: value('.p-hp'),
             email: value('.p-email'),

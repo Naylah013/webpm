@@ -4,8 +4,12 @@
  * Instrumen Penilaian Buku 2026.
  *
  * Perhitungan:
+ * - Admin menilai KATEGORI KELENGKAPAN NASKAH (bobot maks 35) via admin/verifikasi_buku.php.
+ * - Reviewer menilai kategori berikutnya (bobot maks 65).
+ * - Nilai Akhir = (Total Skor Admin + Total Skor Reviewer) /
+ *                 (Total Bobot Admin + Total Bobot Reviewer yang Dinilai) × 100
  * - Memenuhi = reviewer memilih nilai dropdown 0..bobot.
- * - Tidak memenuhi = 0.
+ * - Tidak memenuhi = 0, bobot tetap di penyebut.
  * - Tidak masuk kategori penilaian = bobot dikeluarkan.
  * - Belum ada pilihan = nilai 0.
  */
@@ -109,12 +113,20 @@ function kelompokAktif(array $kriteria, string $jenis): array
     return $out;
 }
 
-function hitungNilaiAkhir(array $detail): float
+/**
+ * Hitung nilai akhir gabungan Admin + Reviewer.
+ *
+ * @param array $detailReviewer  detail kriteria reviewer (status, bobot, skor)
+ * @param float $skorAdmin       total skor admin dari verifikasi_detail_admin_buku
+ * @param float $bobotAdmin      total bobot admin (35)
+ * @return float
+ */
+function hitungNilaiAkhir(array $detailReviewer, float $skorAdmin = 0.0, float $bobotAdmin = 0.0): float
 {
-    $totalSkor = 0.0;
-    $totalBobotDinilai = 0.0;
+    $totalSkor = $skorAdmin;
+    $totalBobotDinilai = $bobotAdmin;
 
-    foreach ($detail as $item) {
+    foreach ($detailReviewer as $item) {
         $status = $item['status'];
         $bobot = (float)$item['bobot'];
         $skor = (float)$item['skor'];
@@ -160,7 +172,6 @@ $kriteria_buku = [
     'naskah_lengkap' => [
         'label' => 'NASKAH LENGKAP',
         'items' => [
-            ['id' => 'n1', 'label' => 'Sampul buku (Judul dan Pengarang)', 'bobot' => 1],
             ['id' => 'n2', 'label' => 'Prakata', 'bobot' => 1],
             ['id' => 'n3', 'label' => 'Daftar isi', 'bobot' => 1],
             ['id' => 'n4', 'label' => 'Daftar Gambar (Jika ada)', 'bobot' => 1, 'optional' => true],
@@ -351,6 +362,83 @@ while ($r = $rd->fetch_assoc()) {
 
 $stmtDetail->close();
 
+/**
+ * Ambil ringkasan penilaian Admin untuk satu id_pengajuan.
+ * Mengembalikan: total_skor, total_bobot, jumlah_kriteria, lengkap (bool)
+ *
+ * Catatan: tabel verifikasi_detail_admin_buku tidak memiliki kolom `id`,
+ * sehingga ORDER BY memakai `kode_kriteria` (aman) dan query dibungkus try/catch.
+ */
+function ambilRingkasanAdmin(mysqli $koneksi, int $idPengajuan): array
+{
+    $hasil = [
+        'total_skor' => 0.0,
+        'total_bobot' => 0.0,
+        'jumlah_kriteria' => 0,
+        'lengkap' => false,
+        'detail' => []
+    ];
+
+    if ($idPengajuan <= 0) {
+        return $hasil;
+    }
+
+    $sql = "
+        SELECT
+            kode_kriteria,
+            nama_kriteria,
+            bobot,
+            hasil_penilaian,
+            skor
+        FROM verifikasi_detail_admin_buku
+        WHERE id_pengajuan = ?
+        ORDER BY kode_kriteria ASC
+    ";
+
+    try {
+        $stmt = $koneksi->prepare($sql);
+
+        if (!$stmt) {
+            return $hasil;
+        }
+
+        $stmt->bind_param('i', $idPengajuan);
+
+        if (!$stmt->execute()) {
+            $stmt->close();
+            return $hasil;
+        }
+
+        $res = $stmt->get_result();
+
+        while ($r = $res->fetch_assoc()) {
+            $bobot = (float)$r['bobot'];
+            $skor = (float)$r['skor'];
+
+            $hasil['total_bobot'] += $bobot;
+            $hasil['total_skor'] += $skor;
+            $hasil['jumlah_kriteria']++;
+            $hasil['detail'][] = [
+                'kode' => $r['kode_kriteria'],
+                'nama' => $r['nama_kriteria'],
+                'bobot' => $bobot,
+                'status' => $r['hasil_penilaian'],
+                'skor' => $skor
+            ];
+        }
+
+        $stmt->close();
+
+        /* Admin dinilai lengkap jika 7 kriteria sudah ada. */
+        $hasil['lengkap'] = ($hasil['jumlah_kriteria'] >= 7);
+    } catch (Throwable $ex) {
+        /* Jika query gagal, kembalikan ringkasan kosong (tidak fatal). */
+        return $hasil;
+    }
+
+    return $hasil;
+}
+
 $errors = [];
 $showAlert = ($_GET['sukses'] ?? '') === '1';
 
@@ -396,7 +484,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_penilaian'])) 
         isset($daftar_karya[$id]) &&
         in_array($jenisIsi, ['isi_buku', 'pedoman_panduan'], true)
     ) {
-        foreach (kelompokAktif($kriteria_buku, $jenisIsi) as $group) {
+        /* Kategori kelengkapan_naskah TIDAK diisi reviewer (sudah dinilai Admin). */
+        $kriteriaReviewer = $kriteria_buku;
+        unset($kriteriaReviewer['kelengkapan_naskah']);
+
+        foreach (kelompokAktif($kriteriaReviewer, $jenisIsi) as $group) {
             foreach ($group['items'] as $item) {
                 $field = 'status_' . $item['id'];
                 $status = trim($_POST[$field] ?? '');
@@ -437,7 +529,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_penilaian'])) 
         }
     }
 
-    $nilaiReviewer = hitungNilaiAkhir($detailUntukSimpan);
+    /* Ambil nilai Admin dari database untuk perhitungan akhir. */
+    $ringkasanAdmin = $id ? ambilRingkasanAdmin($koneksi, $id) : [
+        'total_skor' => 0.0,
+        'total_bobot' => 0.0,
+        'jumlah_kriteria' => 0,
+        'lengkap' => false,
+        'detail' => []
+    ];
+
+    if ($id && !$ringkasanAdmin['lengkap']) {
+        $errors[] = 'Data penilaian Admin untuk pengajuan ini belum lengkap. Nilai akhir belum dapat dihitung.';
+    }
+
+    $nilaiReviewer = hitungNilaiAkhir(
+        $detailUntukSimpan,
+        $ringkasanAdmin['total_skor'],
+        $ringkasanAdmin['total_bobot']
+    );
 
     if (empty($errors)) {
         try {
@@ -653,6 +762,17 @@ $belum = $total - $sudah;
 
 $sudahDinilaiAktif = $mode === 'form' && isset($penilaianDb[$idAktif]);
 $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
+
+/* Ringkasan Admin untuk pengajuan aktif (mode form). */
+$ringkasanAdminAktif = ($mode === 'form' && $idAktif > 0)
+    ? ambilRingkasanAdmin($koneksi, $idAktif)
+    : [
+        'total_skor' => 0.0,
+        'total_bobot' => 0.0,
+        'jumlah_kriteria' => 0,
+        'lengkap' => false,
+        'detail' => []
+    ];
 ?>
 <!doctype html>
 <html lang="id">
@@ -1223,6 +1343,19 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
             color: #94a3b8;
         }
 
+        /* Admin summary row */
+        .admin-summary-row td {
+            background: #f0fdfa;
+        }
+
+        .admin-summary-note {
+            display: block;
+            font-size: .72rem;
+            color: #0f766e;
+            font-weight: 600;
+            margin-top: 3px;
+        }
+
         @media (max-width: 768px) {
             .main-content { margin-left: 0; }
             .content-area { padding: 18px; }
@@ -1420,6 +1553,15 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
                 </div>
             <?php endif; ?>
 
+            <?php if (!$ringkasanAdminAktif['lengkap']): ?>
+                <div class="alert alert-warning">
+                    <strong>Perhatian:</strong>
+                    Data penilaian Admin pada kategori Kelengkapan Naskah belum lengkap
+                    (<?= (int)$ringkasanAdminAktif['jumlah_kriteria'] ?> dari 7 kriteria).
+                    Nilai akhir belum dapat dihitung sampai Admin melengkapi penilaian.
+                </div>
+            <?php endif; ?>
+
             <div class="form-card">
 
                 <div class="karya-info">
@@ -1463,7 +1605,7 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
                                 <?= e(number_format((float)$hasilAktif['nilai1'], 2)) ?>
                                 <span style="font-size:1rem;color:#64748b">/ 100</span>
                             </div>
-                            <div class="caption">Nilai akhir reviewer</div>
+                            <div class="caption">Nilai akhir (gabungan Admin + Reviewer)</div>
                         </div>
 
                         <div>
@@ -1518,6 +1660,38 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
                                 <tbody>
                                     <?php foreach ($kriteria_buku as $groupKey => $g): ?>
                                         <?php
+                                        if ($groupKey === 'kelengkapan_naskah') {
+                                            /* Satu baris ringkasan nilai Admin. */
+                                            ?>
+                                            <tr class="bg-group">
+                                                <td colspan="4"><?= e($g['label']) ?></td>
+                                            </tr>
+                                            <tr class="admin-summary-row">
+                                                <td>
+                                                    Total Skor Admin
+                                                    <span class="admin-summary-note">
+                                                        Dinilai oleh Admin melalui halaman Verifikasi Buku
+                                                        (<?= (int)$ringkasanAdminAktif['jumlah_kriteria'] ?> kriteria)
+                                                    </span>
+                                                </td>
+                                                <td class="bobot">
+                                                    <?= e(number_format($ringkasanAdminAktif['total_bobot'], 0)) ?>
+                                                </td>
+                                                <td>
+                                                    <?= $ringkasanAdminAktif['lengkap']
+                                                        ? 'Lengkap'
+                                                        : 'Belum lengkap' ?>
+                                                </td>
+                                                <td class="nilai">
+                                                    <span class="nilai-box <?= $ringkasanAdminAktif['total_skor'] > 0 ? 'nilai-terisi' : 'nilai-nol' ?>">
+                                                        <?= e(number_format($ringkasanAdminAktif['total_skor'], 2)) ?>
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                            <?php
+                                            continue;
+                                        }
+
                                         $isDisabled = in_array(
                                             $groupKey,
                                             ['isi_buku', 'pedoman_panduan'],
@@ -1622,6 +1796,38 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
                                         <tbody>
                                             <?php foreach ($kriteria_buku as $groupKey => $g): ?>
                                                 <?php
+                                                if ($groupKey === 'kelengkapan_naskah') {
+                                                    /* Satu baris ringkasan nilai Admin. */
+                                                    ?>
+                                                    <tr class="bg-group">
+                                                        <td colspan="6"><?= e($g['label']) ?></td>
+                                                    </tr>
+                                                    <tr class="admin-summary-row">
+                                                        <td>
+                                                            Total Skor Admin
+                                                            <span class="admin-summary-note">
+                                                                Dinilai oleh Admin melalui halaman Verifikasi Buku
+                                                                (<?= (int)$ringkasanAdminAktif['jumlah_kriteria'] ?> kriteria)
+                                                            </span>
+                                                        </td>
+                                                        <td class="bobot">
+                                                            <?= e(number_format($ringkasanAdminAktif['total_bobot'], 0)) ?>
+                                                        </td>
+                                                        <td colspan="3">
+                                                            <?= $ringkasanAdminAktif['lengkap']
+                                                                ? 'Lengkap'
+                                                                : 'Belum lengkap' ?>
+                                                        </td>
+                                                        <td class="nilai">
+                                                            <span class="nilai-box <?= $ringkasanAdminAktif['total_skor'] > 0 ? 'nilai-terisi' : 'nilai-nol' ?>">
+                                                                <?= e(number_format($ringkasanAdminAktif['total_skor'], 2)) ?>
+                                                            </span>
+                                                        </td>
+                                                    </tr>
+                                                    <?php
+                                                    continue;
+                                                }
+
                                                 $isDisabled = in_array(
                                                     $groupKey,
                                                     ['isi_buku', 'pedoman_panduan'],
@@ -1809,6 +2015,10 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
 
     if (!table || !totalCell) return;
 
+    /* Nilai Admin dari server (total skor & total bobot). */
+    const ADMIN_SKOR = <?= json_encode((float)$ringkasanAdminAktif['total_skor']) ?>;
+    const ADMIN_BOBOT = <?= json_encode((float)$ringkasanAdminAktif['total_bobot']) ?>;
+
     /* Atur state dropdown sesuai status yang dipilih pada satu baris. */
     function aturBaris(row) {
         const select = row.querySelector('[data-role="skor-select"]');
@@ -1837,8 +2047,9 @@ $hasilAktif = $sudahDinilaiAktif ? $penilaianDb[$idAktif] : null;
     }
 
     function hitungTotal() {
-        let totalSkor = 0;
-        let totalBobotDinilai = 0;
+        /* Mulai dari nilai Admin. */
+        let totalSkor = ADMIN_SKOR;
+        let totalBobotDinilai = ADMIN_BOBOT;
 
         table.querySelectorAll('tbody tr[data-active="1"]').forEach(row => {
             const bobot = Number(row.dataset.bobot || 0);

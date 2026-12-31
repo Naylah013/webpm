@@ -6,12 +6,40 @@ require_once __DIR__ . '/../koneksi.php';
 date_default_timezone_set('Asia/Jakarta');
 
 // ============================================================
-// PENGUNCIAN FORMULIR BERDASARKAN PENGUMUMAN ADMIN
+// PENGUNCIAN FORMULIR BERDASARKAN PENGATURAN ADMIN
+// (Mengikuti mekanisme Buku ISBN: tabel pengaturan_fasilitasi)
 // ============================================================
 
 $pendaftaranDibuka = false;
 $alasanKunci = 'Belum ada pengumuman pendaftaran Video Digital yang berlaku.';
 $infoPeriode = '';
+$programVideoAktif = false;
+
+try {
+    // Pastikan baris pengaturan ada (sama seperti admin/pengumuman.php)
+    mysqli_query(
+        $koneksi,
+        "INSERT IGNORE INTO pengaturan_fasilitasi
+        (id, buku_isbn_aktif, video_digital_aktif)
+        VALUES (1, 1, 1)"
+    );
+
+    $resPengaturan = mysqli_query(
+        $koneksi,
+        "SELECT video_digital_aktif
+         FROM pengaturan_fasilitasi
+         WHERE id = 1
+         LIMIT 1"
+    );
+
+    if ($resPengaturan && mysqli_num_rows($resPengaturan) > 0) {
+        $rowPengaturan = mysqli_fetch_assoc($resPengaturan);
+        $programVideoAktif = (int)($rowPengaturan['video_digital_aktif'] ?? 0) === 1;
+    }
+} catch (Throwable $e) {
+    error_log('Error membaca pengaturan Video Digital: ' . $e->getMessage());
+    $programVideoAktif = false;
+}
 
 try {
     $sqlPengumuman = "
@@ -65,7 +93,10 @@ try {
                 $selesai->format('d-m-Y') . ' WIB.';
         }
 
-        if ($statusVal === 'ditutup') {
+        if (!$programVideoAktif) {
+            $pendaftaranDibuka = false;
+            $alasanKunci = 'Layanan Video Digital sedang DINONAKTIFKAN oleh Admin.';
+        } elseif ($statusVal === 'ditutup') {
             $pendaftaranDibuka = false;
             $alasanKunci = 'Pendaftaran Video Digital sedang DITUTUP oleh Admin.';
         } elseif ($statusVal !== 'dipublikasikan') {
@@ -83,6 +114,10 @@ try {
         } else {
             $pendaftaranDibuka = true;
             $alasanKunci = '';
+        }
+    } else {
+        if (!$programVideoAktif) {
+            $alasanKunci = 'Layanan Video Digital sedang DINONAKTIFKAN oleh Admin.';
         }
     }
 } catch (Throwable $e) {

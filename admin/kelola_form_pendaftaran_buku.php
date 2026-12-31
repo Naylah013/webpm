@@ -1,7 +1,7 @@
 <?php
 /*
  * admin/kelola_form_pendaftaran_buku.php
- * Pengelolaan pertanyaan Lampiran A, Lampiran B, dan Lampiran Pelengkap.
+ * Form Builder Buku ISBN — pengelolaan pertanyaan Lampiran A, B, dan Pelengkap.
  */
 if (session_status() === PHP_SESSION_NONE) session_start();
 require_once __DIR__ . '/../koneksi.php';
@@ -10,405 +10,219 @@ if (!isset($_SESSION['login'])) {
     header('Location: ../login.php');
     exit;
 }
+mysqli_report(MYSQLI_REPORT_OFF);
 
-function h($value) {
-    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
-}
-
-$lampiran = [
-    'A' => [
-        'nama' => 'Lampiran A',
-        'judul' => 'Surat Pernyataan',
-        'deskripsi' => 'Identitas pengusul dan pernyataan naskah.',
-        'tabel' => 'form_pertanyaan_buku_a',
-        'ikon' => 'fa-file-signature',
-        'warna' => 'primary'
-    ],
-    'B' => [
-        'nama' => 'Lampiran B',
-        'judul' => 'Biodata Penulis',
-        'deskripsi' => 'Identitas, kontak, dan riwayat penulis.',
-        'tabel' => 'form_pertanyaan_buku_b',
-        'ikon' => 'fa-user-edit',
-        'warna' => 'purple'
-    ],
-    'PELENGKAP' => [
-        'nama' => 'Lampiran Pelengkap',
-        'judul' => 'Dokumen Pendukung',
-        'deskripsi' => 'Dokumen pendukung dan keterangan tambahan.',
-        'tabel' => 'form_pertanyaan_buku_pelengkap',
-        'ikon' => 'fa-paperclip',
-        'warna' => 'success'
-    ]
-];
-
-if (empty($_SESSION['csrf_form_buku'])) {
-    $_SESSION['csrf_form_buku'] = bin2hex(random_bytes(32));
-}
-$csrf = $_SESSION['csrf_form_buku'];
-$pesan = '';
-$jenisPesan = 'success';
-
-function redirectForm($query = '') {
-    header('Location: kelola_form_pendaftaran_buku.php' . ($query ? '?' . $query : ''));
+function h($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
+function goForm(string $q = ''): void {
+    header('Location: kelola_form_pendaftaran_buku.php' . ($q !== '' ? '?' . $q : ''));
     exit;
+}
+function flashForm(string $m, string $t = 'success'): void {
+    $_SESSION['flash_form_buku'] = ['message'=>$m, 'type'=>$t];
+}
+function tableExists(mysqli $db, string $table): bool {
+    $safe = mysqli_real_escape_string($db, $table);
+    $r = mysqli_query($db, "SHOW TABLES LIKE '$safe'");
+    return $r && mysqli_num_rows($r) > 0;
+}
+function optionsList(string $raw): array {
+    return array_values(array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', $raw) ?: []), static fn($v)=>$v !== ''));
+}
+
+$sections = [
+    'A'=>['name'=>'Lampiran A','title'=>'Surat Pernyataan','desc'=>'Identitas pengusul, data naskah, dan pernyataan.','table'=>'form_pertanyaan_buku_a','icon'=>'fa-file-signature','tone'=>'blue'],
+    'B'=>['name'=>'Lampiran B','title'=>'Biodata Penulis','desc'=>'Identitas penulis, pendidikan, kontak, dan riwayat.','table'=>'form_pertanyaan_buku_b','icon'=>'fa-users','tone'=>'purple'],
+    'PELENGKAP'=>['name'=>'Lampiran Pelengkap','title'=>'Dokumen Pendukung','desc'=>'Informasi dan pertanyaan dokumen pendukung.','table'=>'form_pertanyaan_buku_pelengkap','icon'=>'fa-paperclip','tone'=>'green']
+];
+$types = [
+    'text'=>'Teks singkat','textarea'=>'Paragraf','number'=>'Angka',
+    'select'=>'Pilihan jawaban (Dropdown)','heading'=>'Judul bagian'
+];
+if (empty($_SESSION['csrf_form_buku'])) $_SESSION['csrf_form_buku'] = bin2hex(random_bytes(32));
+$csrf = $_SESSION['csrf_form_buku'];
+
+foreach ($sections as $s) {
+    if (!tableExists($koneksi, $s['table'])) {
+        http_response_code(500);
+        exit('Tabel ' . h($s['table']) . ' belum tersedia. Pastikan struktur database Form Builder Buku ISBN sudah dibuat.');
+    }
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!isset($_POST['csrf']) || !hash_equals($_SESSION['csrf_form_buku'], $_POST['csrf'])) {
+    $token = (string)($_POST['csrf'] ?? '');
+    if (!hash_equals($csrf, $token)) {
         http_response_code(403);
-        exit('Token keamanan tidak valid. Muat ulang halaman.');
+        exit('Token keamanan tidak valid. Muat ulang halaman dan coba kembali.');
+    }
+    $action = (string)($_POST['action'] ?? '');
+    $section = (string)($_POST['section'] ?? '');
+    if (!isset($sections[$section])) {
+        flashForm('Bagian formulir tidak valid.', 'danger');
+        goForm();
+    }
+    $table = $sections[$section]['table'];
+
+    if ($action === 'delete') {
+        $id = (int)($_POST['id'] ?? 0);
+        if ($id < 1) { flashForm('ID pertanyaan tidak valid.','danger'); goForm('section='.$section); }
+        $st = mysqli_prepare($koneksi, "DELETE FROM `$table` WHERE id=?");
+        if (!$st) { flashForm('Gagal menyiapkan penghapusan: '.mysqli_error($koneksi),'danger'); goForm('section='.$section); }
+        mysqli_stmt_bind_param($st,'i',$id);
+        $ok = mysqli_stmt_execute($st);
+        $affected = mysqli_stmt_affected_rows($st);
+        $err = mysqli_stmt_error($st);
+        mysqli_stmt_close($st);
+        flashForm($ok && $affected ? 'Pertanyaan berhasil dihapus.' : ($err ?: 'Pertanyaan tidak ditemukan.'), $ok && $affected ? 'success':'danger');
+        goForm('section='.$section);
     }
 
-    $aksi = $_POST['aksi'] ?? '';
-    $kode = $_POST['lampiran'] ?? '';
-    if (!isset($lampiran[$kode])) {
-        $pesan = 'Lampiran tidak valid.';
-        $jenisPesan = 'danger';
-    } else {
-        $tabel = $lampiran[$kode]['tabel']; // berasal dari allowlist, bukan input SQL bebas
-        if ($aksi === 'hapus') {
-            $id = (int)($_POST['id'] ?? 0);
-            if ($id < 1) {
-                $pesan = 'Pertanyaan tidak ditemukan.';
-                $jenisPesan = 'danger';
-            } else {
-                $stmt = mysqli_prepare($koneksi, "DELETE FROM `$tabel` WHERE id = ?");
-                if (!$stmt) {
-                    $pesan = 'Query hapus gagal disiapkan: ' . mysqli_error($koneksi);
-                    $jenisPesan = 'danger';
-                } else {
-                    mysqli_stmt_bind_param($stmt, 'i', $id);
-                    if (mysqli_stmt_execute($stmt) && mysqli_stmt_affected_rows($stmt) > 0) {
-                        $pesan = 'Pertanyaan berhasil dihapus.';
-                    } else {
-                        $pesan = 'Data tidak ditemukan atau gagal dihapus.';
-                        $jenisPesan = 'danger';
-                    }
-                    mysqli_stmt_close($stmt);
-                }
-            }
-        } elseif ($aksi === 'simpan') {
-            $id = (int)($_POST['id'] ?? 0);
-            $label = trim($_POST['label_pertanyaan'] ?? '');
-            $tipe = $_POST['tipe_input'] ?? 'text';
-            $wajib = isset($_POST['wajib']) ? 1 : 0;
-            $opsi = trim($_POST['opsi'] ?? '');
-            $urutan = max(1, (int)($_POST['urutan'] ?? 1));
-            $aktif = isset($_POST['aktif']) ? 1 : 0;
-            $tipeValid = ['heading', 'text', 'textarea', 'number', 'select'];
+    if ($action === 'save') {
+        $id = (int)($_POST['id'] ?? 0);
+        $label = trim((string)($_POST['label'] ?? ''));
+        $type = (string)($_POST['type'] ?? 'text');
+        $required = isset($_POST['required']) ? 1 : 0;
+        $options = trim((string)($_POST['options'] ?? ''));
+        $order = max(1, min(9999, (int)($_POST['order'] ?? 1)));
+        $active = isset($_POST['active']) ? 1 : 0;
 
-            if ($label === '' || !in_array($tipe, $tipeValid, true)) {
-                $pesan = 'Teks pertanyaan dan jenis input wajib diperiksa kembali.';
-                $jenisPesan = 'danger';
-            } elseif ($tipe === 'select' && $opsi === '') {
-                $pesan = 'Daftar pilihan wajib diisi untuk jenis Pilihan Jawaban.';
-                $jenisPesan = 'danger';
-            } else {
-                if ($tipe === 'heading') {
-                    $wajib = 0;
-                    $opsi = '';
-                }
+        if ($label === '') { flashForm('Label pertanyaan wajib diisi.','danger'); goForm(($id?'edit='.$id.'&':'').'section='.$section.'#editor'); }
+        if (!isset($types[$type])) { flashForm('Jenis input tidak valid.','danger'); goForm('section='.$section); }
+        if ($type === 'select' && !optionsList($options)) {
+            flashForm('Pilihan jawaban harus diisi, satu pilihan per baris.','danger');
+            goForm(($id?'edit='.$id.'&':'').'section='.$section.'#editor');
+        }
+        if ($type === 'heading') { $required=0; $options=''; }
+        if (!$type === 'select') $options='';
 
-                if ($id > 0) {
-                    $sql = "UPDATE `$tabel`
-                            SET label_pertanyaan=?, tipe_input=?, wajib=?, opsi=?, urutan=?, aktif=?
-                            WHERE id=?";
-                    $stmt = mysqli_prepare($koneksi, $sql);
-                    if ($stmt) {
-                        mysqli_stmt_bind_param($stmt, 'ssisiii', $label, $tipe, $wajib, $opsi, $urutan, $aktif, $id);
-                    }
-                } else {
-                    $sql = "INSERT INTO `$tabel`
-                            (label_pertanyaan, tipe_input, wajib, opsi, urutan, aktif)
-                            VALUES (?, ?, ?, ?, ?, ?)";
-                    $stmt = mysqli_prepare($koneksi, $sql);
-                    if ($stmt) {
-                        mysqli_stmt_bind_param($stmt, 'ssisii', $label, $tipe, $wajib, $opsi, $urutan, $aktif);
-                    }
-                }
-
-                if (empty($stmt)) {
-                    $pesan = 'Query penyimpanan gagal disiapkan: ' . mysqli_error($koneksi);
-                    $jenisPesan = 'danger';
-                } else {
-                    if (mysqli_stmt_execute($stmt)) {
-                        $pesan = $id > 0 ? 'Pertanyaan berhasil diperbarui.' : 'Pertanyaan baru berhasil ditambahkan.';
-                    } else {
-                        $pesan = 'Gagal menyimpan pertanyaan: ' . mysqli_stmt_error($stmt);
-                        $jenisPesan = 'danger';
-                    }
-                    mysqli_stmt_close($stmt);
-                }
-            }
+        if ($id > 0) {
+            $st = mysqli_prepare($koneksi, "UPDATE `$table` SET label_pertanyaan=?, tipe_input=?, wajib=?, opsi=?, urutan=?, aktif=? WHERE id=?");
+            if (!$st) { flashForm('Gagal menyiapkan perubahan: '.mysqli_error($koneksi),'danger'); goForm('section='.$section); }
+            mysqli_stmt_bind_param($st,'ssisiii',$label,$type,$required,$options,$order,$active,$id);
         } else {
-            $pesan = 'Aksi tidak dikenali.';
-            $jenisPesan = 'danger';
+            $st = mysqli_prepare($koneksi, "INSERT INTO `$table` (label_pertanyaan,tipe_input,wajib,opsi,urutan,aktif) VALUES (?,?,?,?,?,?)");
+            if (!$st) { flashForm('Gagal menyiapkan penyimpanan: '.mysqli_error($koneksi),'danger'); goForm('section='.$section); }
+            mysqli_stmt_bind_param($st,'ssisii',$label,$type,$required,$options,$order,$active);
         }
+        $ok = mysqli_stmt_execute($st);
+        $err = mysqli_stmt_error($st);
+        mysqli_stmt_close($st);
+        flashForm($ok ? ($id?'Perubahan pertanyaan berhasil disimpan.':'Pertanyaan berhasil ditambahkan.') : 'Gagal menyimpan: '.$err, $ok?'success':'danger');
+        goForm('section='.$section);
     }
+
+    flashForm('Aksi tidak dikenal.','danger');
+    goForm();
 }
 
+$selected = (string)($_GET['section'] ?? 'A');
+if (!isset($sections[$selected])) $selected='A';
 $edit = null;
-$editKode = $_GET['lampiran'] ?? 'A';
-if (!isset($lampiran[$editKode])) $editKode = 'A';
 if (isset($_GET['edit'])) {
-    $idEdit = (int)$_GET['edit'];
-    $editKode = $_GET['lampiran'] ?? 'A';
-    if ($idEdit > 0 && isset($lampiran[$editKode])) {
-        $tabelEdit = $lampiran[$editKode]['tabel'];
-        $stmt = mysqli_prepare($koneksi, "SELECT * FROM `$tabelEdit` WHERE id=? LIMIT 1");
-        if ($stmt) {
-            mysqli_stmt_bind_param($stmt, 'i', $idEdit);
-            mysqli_stmt_execute($stmt);
-            $res = mysqli_stmt_get_result($stmt);
-            $edit = mysqli_fetch_assoc($res) ?: null;
-            mysqli_stmt_close($stmt);
+    $id = (int)$_GET['edit'];
+    if ($id > 0) {
+        $table = $sections[$selected]['table'];
+        $st = mysqli_prepare($koneksi, "SELECT * FROM `$table` WHERE id=? LIMIT 1");
+        if ($st) {
+            mysqli_stmt_bind_param($st,'i',$id);
+            mysqli_stmt_execute($st);
+            $rs = mysqli_stmt_get_result($st);
+            $edit = $rs ? mysqli_fetch_assoc($rs) : null;
+            mysqli_stmt_close($st);
         }
     }
+    if (!$edit) { flashForm('Pertanyaan yang dipilih tidak ditemukan.','warning'); goForm('section='.$selected); }
 }
 
-$data = [];
-$total = $aktif = $nonaktif = $heading = 0;
-foreach ($lampiran as $kode => $info) {
-    $data[$kode] = [];
-    $tabel = $info['tabel'];
-    $res = mysqli_query($koneksi, "SELECT * FROM `$tabel` ORDER BY urutan ASC, id ASC");
-    if (!$res) {
-        die('Gagal membaca ' . h($info['nama']) . ': ' . h(mysqli_error($koneksi)));
+$data=[]; $stats=['total'=>0,'active'=>0,'inactive'=>0,'heading'=>0];
+foreach ($sections as $key=>$section) {
+    $data[$key]=[];
+    $rs=mysqli_query($koneksi,"SELECT * FROM `{$section['table']}` ORDER BY urutan ASC,id ASC");
+    if ($rs) {
+        while($row=mysqli_fetch_assoc($rs)) {
+            $data[$key][]=$row; $stats['total']++;
+            if((int)$row['aktif']===1)$stats['active']++; else $stats['inactive']++;
+            if($row['tipe_input']==='heading')$stats['heading']++;
+        }
+        mysqli_free_result($rs);
     }
-    while ($row = mysqli_fetch_assoc($res)) {
-        $data[$kode][] = $row;
-        $total++;
-        if ((int)$row['aktif'] === 1) $aktif++; else $nonaktif++;
-        if ($row['tipe_input'] === 'heading') $heading++;
-    }
-    mysqli_free_result($res);
 }
-
-include __DIR__ . '/header.php';
+$flash=$_SESSION['flash_form_buku']??null;
+unset($_SESSION['flash_form_buku']);
+include __DIR__.'/header.php';
 ?>
-
 <style>
-.form-management{color:#263445;padding-bottom:40px}
-.form-management .page-heading{font-size:25px;font-weight:750;letter-spacing:-.5px;color:#263445}
-.form-management .page-subtitle,.muted-small{color:#8794a5;font-size:12px;line-height:1.6}
-.form-management .stat-card,.form-management .main-card,.form-management .lampiran-card{background:#fff;border:1px solid #edf1f5;border-radius:15px}
-.form-management .stat-card{padding:19px;height:100%}
-.form-management .stat-icon{width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:#eaf8ff;color:#269bc9}
-.form-management .stat-number{font-size:26px;font-weight:750;margin-top:10px}
-.form-management .stat-label{font-size:12px;color:#8794a5}
-.form-management .card-heading,.form-management .lampiran-header{padding:18px 22px;border-bottom:1px solid #edf1f5}
-.form-management .card-content{padding:22px}
-.form-management .section-title,.form-management .lampiran-title{font-size:15px;font-weight:750;margin:0;color:#263445}
-.form-management .form-label{font-size:12px;font-weight:650;color:#42536a}
-.form-management .form-control,.form-management .form-select{font-size:12px;border-radius:9px;min-height:42px;border-color:#e2e8ef}
-.form-management textarea.form-control{min-height:105px}
-.form-management .info-note{background:#eff9ff;border:1px solid #d8effb;border-radius:11px;padding:14px 16px;color:#397d9d;font-size:12px;line-height:1.7}
-.form-management .lampiran-card{overflow:hidden;margin-bottom:20px}
-.form-management .lampiran-header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-.form-management .table{font-size:12px;margin:0}
-.form-management .table th{background:#f8fafc;color:#8794a5;font-size:10px;text-transform:uppercase;letter-spacing:.4px;padding:13px}
-.form-management .table td{padding:13px;vertical-align:middle}
-.form-management .heading-row td{background:#eff8fd;color:#187da9;font-weight:750}
-.form-management .badge-soft{display:inline-block;padding:6px 9px;border-radius:7px;background:#f1f5f9;color:#627187;font-size:10px;font-weight:700}
-.form-management .badge-active{background:#e9f9f1;color:#15966a}
-.form-management .badge-inactive{background:#f0f2f5;color:#8792a1}
-.form-management .btn{font-size:12px;border-radius:8px}
-.form-management .btn-primary{background:#269bc9;border-color:#269bc9}
-.form-management .btn-action{width:31px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center}
-@media(max-width:768px){.form-management .page-heading{font-size:21px}.form-management .card-content{padding:16px}}
+.fb{--ink:#24364b;--muted:#8190a2;--line:#e8eef4;--blue:#249ac8;color:var(--ink);padding-bottom:45px}
+.fb .hero{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;flex-wrap:wrap;margin-bottom:20px}
+.fb h2{font-size:25px;font-weight:800;letter-spacing:-.6px;margin:0 0 6px;color:var(--ink)}
+.fb .sub{font-size:12px;line-height:1.7;color:var(--muted);max-width:720px;margin:0}
+.fb .actions{display:flex;gap:8px;flex-wrap:wrap}
+.fb .btnx{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:9px;padding:10px 14px;font-size:12px;font-weight:700;text-decoration:none;border:1px solid #dce6ef;background:#fff;color:#53657b}
+.fb .btnx.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.fb .info{background:#f1f9fd;border:1px solid #d8edf7;color:#477d96;padding:13px 15px;border-radius:11px;font-size:12px;line-height:1.7;margin-bottom:18px}
+.fb .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.fb .stat,.fb .panel{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 3px 14px #26364a06}
+.fb .stat{padding:16px}.fb .num{font-size:27px;font-weight:800;margin-top:10px}.fb .muted{font-size:11px;color:var(--muted)}
+.fb .panel{overflow:hidden;margin-bottom:20px}.fb .panelhead{padding:16px 19px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.fb .panelbody{padding:20px}.fb .paneltitle{font-size:14px;font-weight:800;margin:0}.fb label{font-size:11px;font-weight:750;color:#4b5d72;margin-bottom:6px}
+.fb .form-control,.fb .form-select{font-size:12px;min-height:41px;border-radius:9px;border-color:#dfe7ef;box-shadow:none!important}
+.fb textarea.form-control{min-height:100px}.fb .hint{font-size:10px;color:#96a2b0;margin-top:5px}
+.fb .tabs{display:flex;gap:8px;flex-wrap:wrap;padding:13px 18px;border-bottom:1px solid var(--line)}
+.fb .tab{padding:8px 12px;border-radius:8px;background:#f5f8fb;color:#607187;text-decoration:none;font-size:11px;font-weight:750}
+.fb .tab.active{background:#eaf7fc;color:#167da9}
+.fb table{font-size:11px;margin:0;color:#46576d}.fb thead th{font-size:9px;text-transform:uppercase;letter-spacing:.4px;color:#8997a7;background:#f8fafc;padding:12px;border-bottom:1px solid var(--line);white-space:nowrap}
+.fb tbody td{padding:12px;vertical-align:middle;border-color:#f0f3f6}.fb .question{font-weight:700;line-height:1.5;min-width:180px}
+.fb .pill{display:inline-block;padding:5px 8px;border-radius:6px;background:#f0f3f7;color:#65768b;font-size:9px;font-weight:750}
+.fb .pill.on{background:#e8f7ef;color:#16885f}.fb .pill.off{background:#f0f2f5;color:#8994a2}
+.fb .empty{text-align:center;padding:30px!important;color:#9aa6b4}
+.fb .foot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px;margin-top:18px}
+@media(max-width:900px){.fb .stats{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:575px){.fb .stats{gap:8px}.fb .stat{padding:12px}.fb h2{font-size:21px}}
 </style>
-
-<div class="container-fluid py-4 form-management">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-        <div>
-            <h3 class="page-heading mb-2">Kelola Form Pendaftaran Buku ISBN</h3>
-            <p class="page-subtitle mb-0">Atur pertanyaan Lampiran A, Lampiran B, dan dokumen pelengkap yang akan digunakan pada formulir dosen.</p>
-        </div>
-        <div class="d-flex gap-2 flex-wrap">
-            <a href="preview_form_pendaftaran_buku.php" target="_blank" class="btn btn-outline-primary px-3 py-2">
-                <i class="fas fa-eye me-1"></i> Preview Form Dosen
-            </a>
-            <a href="kelola_form_pendaftaran.php" class="btn btn-outline-secondary px-3 py-2">
-                <i class="fas fa-arrow-left me-1"></i> Kembali
-            </a>
-        </div>
+<div class="container-fluid py-4 fb">
+ <div class="hero">
+  <div><h2>Kelola Form Pendaftaran Buku ISBN</h2><p class="sub">Atur pertanyaan yang tampil pada formulir dosen. Perubahan label, jenis jawaban, kewajiban, urutan, dan status pertanyaan dikelola dari halaman ini.</p></div>
+  <div class="actions"><a class="btnx" href="preview_form_pendaftaran_buku.php" target="_blank" rel="noopener"><i class="fas fa-eye"></i> Preview Form Dosen</a><a class="btnx" href="kelola_form_pendaftaran.php"><i class="fas fa-arrow-left"></i> Kembali</a></div>
+ </div>
+ <div class="info"><strong><i class="fas fa-circle-info me-1"></i> Catatan pengelolaan</strong><br>Gunakan satu pilihan per baris untuk Dropdown dan Pilihan radio. Pertanyaan nonaktif tetap tersimpan dan tidak ditampilkan pada form. Judul bagian hanya menjadi pemisah visual, bukan kolom jawaban. Setelah menyimpan perubahan, periksa halaman preview.</div>
+ <?php if($flash): ?><div class="alert alert-<?php echo h($flash['type']); ?> alert-dismissible fade show" role="alert"><?php echo h($flash['message']); ?><button type="button" class="btn-close" data-bs-dismiss="alert"></button></div><?php endif; ?>
+ <div class="stats">
+  <div class="stat"><div class="muted"><i class="fas fa-list me-1"></i> Total Pertanyaan</div><div class="num"><?php echo number_format($stats['total']); ?></div></div>
+  <div class="stat"><div class="muted"><i class="fas fa-check-circle me-1"></i> Aktif</div><div class="num"><?php echo number_format($stats['active']); ?></div></div>
+  <div class="stat"><div class="muted"><i class="fas fa-eye-slash me-1"></i> Nonaktif</div><div class="num"><?php echo number_format($stats['inactive']); ?></div></div>
+  <div class="stat"><div class="muted"><i class="fas fa-heading me-1"></i> Judul Bagian</div><div class="num"><?php echo number_format($stats['heading']); ?></div></div>
+ </div>
+ <section class="panel" id="editor">
+  <div class="panelhead"><div><h5 class="paneltitle"><?php echo $edit?'Edit Pertanyaan':'Tambah Pertanyaan'; ?></h5><div class="muted mt-1"><?php echo $edit?'Ubah konfigurasi pertanyaan terpilih.':'Buat pertanyaan baru untuk bagian formulir yang dipilih.'; ?></div></div><span class="pill"><?php echo $edit?'MODE EDIT':'DATA BARU'; ?></span></div>
+  <div class="panelbody">
+   <form method="post" action="kelola_form_pendaftaran_buku.php#editor" autocomplete="off">
+    <input type="hidden" name="csrf" value="<?php echo h($csrf); ?>"><input type="hidden" name="action" value="save"><input type="hidden" name="id" value="<?php echo (int)($edit['id']??0); ?>">
+    <div class="row g-3">
+     <div class="col-md-4"><label for="section">Bagian formulir</label><select class="form-select" name="section" id="section"><?php foreach($sections as $key=>$s): ?><option value="<?php echo h($key); ?>" <?php echo $selected===$key?'selected':''; ?>><?php echo h($s['name'].' — '.$s['title']); ?></option><?php endforeach; ?></select></div>
+     <div class="col-md-8"><label for="label">Label pertanyaan / judul bagian</label><input class="form-control" id="label" name="label" maxlength="1000" required value="<?php echo h($edit['label_pertanyaan']??''); ?>" placeholder="Contoh: Nama lengkap pengusul"></div>
+     <div class="col-md-4"><label for="type">Jenis input</label><select class="form-select" name="type" id="type"><?php foreach($types as $key=>$name): ?><option value="<?php echo h($key); ?>" <?php echo ($edit['tipe_input']??'text')===$key?'selected':''; ?>><?php echo h($name); ?></option><?php endforeach; ?></select></div>
+     <div class="col-md-4"><label for="order">Urutan tampil</label><input class="form-control" type="number" min="1" max="9999" id="order" name="order" value="<?php echo (int)($edit['urutan']??1); ?>"></div>
+     <div class="col-md-4"><label>Pengaturan</label><div class="d-flex gap-3 flex-wrap pt-2"><div class="form-check"><input class="form-check-input" type="checkbox" name="required" id="required" <?php echo !isset($edit['wajib'])||(int)$edit['wajib']===1?'checked':''; ?>><label class="form-check-label" for="required">Wajib diisi</label></div><div class="form-check"><input class="form-check-input" type="checkbox" name="active" id="active" <?php echo !isset($edit['aktif'])||(int)$edit['aktif']===1?'checked':''; ?>><label class="form-check-label" for="active">Aktif</label></div></div></div>
+     <div class="col-12" id="optionsWrap"><label for="options">Pilihan jawaban</label><textarea class="form-control" id="options" name="options" placeholder="Ya&#10;Tidak"><?php echo h($edit['opsi']??''); ?></textarea><div class="hint">Satu pilihan pada setiap baris. Digunakan untuk Dropdown dan Pilihan radio.</div></div>
     </div>
-
-    <div class="info-note mb-4">
-        <i class="fas fa-info-circle me-2"></i>
-        Pertanyaan aktif akan ditampilkan pada formulir. Pertanyaan nonaktif tetap tersimpan tetapi tidak ditampilkan. Perubahan di halaman ini langsung terbaca oleh halaman preview.
-    </div>
-
-    <?php if ($pesan !== ''): ?>
-        <div class="alert alert-<?php echo h($jenisPesan); ?> alert-dismissible fade show">
-            <?php echo h($pesan); ?>
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    <?php endif; ?>
-
-    <div class="row g-3 mb-4">
-        <?php
-        $stats = [
-            ['Total Pertanyaan', $total, 'fa-list-ul'],
-            ['Pertanyaan Aktif', $aktif, 'fa-check-circle'],
-            ['Pertanyaan Nonaktif', $nonaktif, 'fa-eye-slash'],
-            ['Judul / Pemisah', $heading, 'fa-heading']
-        ];
-        foreach ($stats as $s):
-        ?>
-        <div class="col-md-3 col-6">
-            <div class="stat-card">
-                <div class="stat-icon"><i class="fas <?php echo h($s[2]); ?>"></i></div>
-                <div class="stat-number"><?php echo (int)$s[1]; ?></div>
-                <div class="stat-label"><?php echo h($s[0]); ?></div>
-            </div>
-        </div>
-        <?php endforeach; ?>
-    </div>
-
-    <div class="main-card mb-4">
-        <div class="card-heading">
-            <h5 class="section-title"><i class="fas <?php echo $edit ? 'fa-edit' : 'fa-plus-circle'; ?> text-primary me-2"></i><?php echo $edit ? 'Edit Pertanyaan' : 'Tambah Pertanyaan Baru'; ?></h5>
-            <div class="muted-small mt-1">Semua perubahan dikelola melalui dashboard, tanpa mengubah kode PHP.</div>
-        </div>
-        <div class="card-content">
-            <form method="POST" action="kelola_form_pendaftaran_buku.php">
-                <input type="hidden" name="csrf" value="<?php echo h($csrf); ?>">
-                <input type="hidden" name="aksi" value="simpan">
-                <input type="hidden" name="id" value="<?php echo (int)($edit['id'] ?? 0); ?>">
-                <div class="row g-3">
-                    <div class="col-md-4">
-                        <label class="form-label">Lampiran</label>
-                        <select name="lampiran" class="form-select" required>
-                            <?php foreach ($lampiran as $kode => $info): ?>
-                                <option value="<?php echo h($kode); ?>" <?php echo $editKode === $kode ? 'selected' : ''; ?>>
-                                    <?php echo h($info['nama'] . ' — ' . $info['judul']); ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    <div class="col-md-8">
-                        <label class="form-label">Teks Pertanyaan / Judul Bagian</label>
-                        <input type="text" name="label_pertanyaan" class="form-control" required maxlength="1000"
-                               value="<?php echo h($edit['label_pertanyaan'] ?? ''); ?>"
-                               placeholder="Contoh: Nama lengkap pengusul">
-                    </div>
-                    <div class="col-md-4">
-                        <label class="form-label">Jenis Input</label>
-                        <select name="tipe_input" id="tipeInput" class="form-select" required>
-                            <?php
-                            $types = ['text'=>'Teks Singkat','textarea'=>'Paragraf','number'=>'Angka','select'=>'Pilihan Jawaban','heading'=>'Judul / Pemisah Bagian'];
-                            $selectedType = $edit['tipe_input'] ?? 'text';
-                            foreach ($types as $v=>$label):
-                            ?>
-                                <option value="<?php echo h($v); ?>" <?php echo $selectedType === $v ? 'selected' : ''; ?>><?php echo h($label); ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    <div class="col-md-4">
-                        <label class="form-label">Urutan Tampil</label>
-                        <input type="number" name="urutan" class="form-control" min="1" required value="<?php echo (int)($edit['urutan'] ?? 1); ?>">
-                    </div>
-                    <div class="col-md-4 d-flex align-items-end gap-4 pb-2">
-                        <div class="form-check" id="wajibWrap">
-                            <input type="checkbox" class="form-check-input" name="wajib" id="wajib" <?php echo !isset($edit['wajib']) || (int)$edit['wajib'] === 1 ? 'checked' : ''; ?>>
-                            <label class="form-check-label small" for="wajib">Wajib diisi</label>
-                        </div>
-                        <div class="form-check">
-                            <input type="checkbox" class="form-check-input" name="aktif" id="aktif" <?php echo !isset($edit['aktif']) || (int)$edit['aktif'] === 1 ? 'checked' : ''; ?>>
-                            <label class="form-check-label small" for="aktif">Aktif</label>
-                        </div>
-                    </div>
-                    <div class="col-12" id="opsiWrap">
-                        <label class="form-label">Pilihan Jawaban (satu pilihan per baris)</label>
-                        <textarea name="opsi" id="opsi" class="form-control" rows="4" placeholder="Ya&#10;Tidak"><?php echo h($edit['opsi'] ?? ''); ?></textarea>
-                    </div>
-                </div>
-                <div class="alert alert-info py-2 small mt-3 mb-0" id="headingInfo" style="display:none">
-                    Jenis Judul / Pemisah hanya menampilkan teks bagian dan tidak membutuhkan jawaban.
-                </div>
-                <div class="d-flex gap-2 mt-4">
-                    <button type="submit" class="btn btn-primary px-4"><i class="fas fa-save me-1"></i><?php echo $edit ? 'Simpan Perubahan' : 'Tambah Pertanyaan'; ?></button>
-                    <?php if ($edit): ?><a href="kelola_form_pendaftaran_buku.php" class="btn btn-light border px-3">Batal Edit</a><?php endif; ?>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <?php foreach ($lampiran as $kode => $info): ?>
-        <div class="lampiran-card">
-            <div class="lampiran-header">
-                <div>
-                    <h5 class="lampiran-title"><i class="fas <?php echo h($info['ikon']); ?> text-primary me-2"></i><?php echo h($info['nama'] . ' — ' . $info['judul']); ?></h5>
-                    <div class="muted-small"><?php echo h($info['deskripsi']); ?></div>
-                </div>
-                <span class="badge-soft"><?php echo count($data[$kode]); ?> data</span>
-            </div>
-            <div class="table-responsive">
-                <table class="table table-hover">
-                    <thead><tr>
-                        <th style="width:55px">No.</th><th style="width:75px">Urutan</th><th>Pertanyaan / Judul</th>
-                        <th style="width:130px">Jenis</th><th style="width:85px">Wajib</th><th style="width:100px">Status</th><th style="width:100px">Aksi</th>
-                    </tr></thead>
-                    <tbody>
-                    <?php if (!$data[$kode]): ?>
-                        <tr><td colspan="7" class="text-center text-muted py-4">Belum ada data pertanyaan pada <?php echo h($info['nama']); ?>.</td></tr>
-                    <?php else: ?>
-                        <?php foreach ($data[$kode] as $i=>$r): ?>
-                            <tr class="<?php echo $r['tipe_input'] === 'heading' ? 'heading-row' : ''; ?>">
-                                <td><?php echo $i+1; ?></td>
-                                <td><?php echo (int)$r['urutan']; ?></td>
-                                <td>
-                                    <strong><?php echo h($r['label_pertanyaan']); ?></strong>
-                                    <?php if ($r['tipe_input'] === 'select'): ?>
-                                        <div class="muted-small">Opsi: <?php echo nl2br(h($r['opsi'])); ?></div>
-                                    <?php endif; ?>
-                                </td>
-                                <td><span class="badge-soft"><?php echo h($types[$r['tipe_input']] ?? $r['tipe_input']); ?></span></td>
-                                <td><?php echo $r['tipe_input'] === 'heading' ? '—' : ((int)$r['wajib'] ? '<span class="text-danger fw-bold">Ya</span>' : 'Tidak'); ?></td>
-                                <td><span class="badge-soft <?php echo (int)$r['aktif'] ? 'badge-active' : 'badge-inactive'; ?>"><?php echo (int)$r['aktif'] ? 'Aktif' : 'Nonaktif'; ?></span></td>
-                                <td class="text-nowrap">
-                                    <a class="btn btn-outline-primary btn-action" title="Edit" href="?edit=<?php echo (int)$r['id']; ?>&lampiran=<?php echo h($kode); ?>"><i class="fas fa-edit"></i></a>
-                                    <form method="POST" class="d-inline" onsubmit="return confirm('Hapus pertanyaan ini?')">
-                                        <input type="hidden" name="csrf" value="<?php echo h($csrf); ?>">
-                                        <input type="hidden" name="aksi" value="hapus">
-                                        <input type="hidden" name="lampiran" value="<?php echo h($kode); ?>">
-                                        <input type="hidden" name="id" value="<?php echo (int)$r['id']; ?>">
-                                        <button class="btn btn-outline-danger btn-action" type="submit" title="Hapus"><i class="fas fa-trash"></i></button>
-                                    </form>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    <?php endif; ?>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    <?php endforeach; ?>
+    <div class="foot"><div class="muted"><i class="fas fa-shield-alt me-1"></i> Data disimpan pada tabel bagian formulir yang dipilih.</div><div class="d-flex gap-2"><?php if($edit): ?><a class="btnx" href="kelola_form_pendaftaran_buku.php?section=<?php echo h($selected); ?>#editor">Batal</a><?php endif; ?><button class="btnx primary" type="submit"><i class="fas fa-save"></i> <?php echo $edit?'Simpan Perubahan':'Tambah Pertanyaan'; ?></button></div></div>
+   </form>
+  </div>
+ </section>
+ <section class="panel">
+  <div class="panelhead"><div><h5 class="paneltitle">Daftar Pertanyaan</h5><div class="muted mt-1">Pertanyaan dikelompokkan berdasarkan lampiran.</div></div></div>
+  <div class="tabs"><?php foreach($sections as $key=>$s): ?><a class="tab <?php echo $selected===$key?'active':''; ?>" href="?section=<?php echo h($key); ?>"><?php echo h($s['name']); ?> <span>(<?php echo count($data[$key]); ?>)</span></a><?php endforeach; ?></div>
+  <div class="panelhead"><div><h6 class="paneltitle"><?php echo h($sections[$selected]['name'].' — '.$sections[$selected]['title']); ?></h6><div class="muted mt-1"><?php echo h($sections[$selected]['desc']); ?></div></div></div>
+  <div class="table-responsive"><table class="table"><thead><tr><th style="width:55px">No.</th><th style="width:75px">Urutan</th><th>Pertanyaan</th><th style="width:140px">Jenis</th><th style="width:75px">Wajib</th><th style="width:90px">Status</th><th style="width:100px" class="text-center">Aksi</th></tr></thead><tbody>
+  <?php if(!$data[$selected]): ?><tr><td colspan="7" class="empty">Belum ada pertanyaan pada bagian ini.</td></tr><?php else: foreach($data[$selected] as $i=>$row): ?>
+   <tr><td><?php echo $i+1; ?></td><td><span class="pill"><?php echo (int)$row['urutan']; ?></span></td><td><div class="question"><?php echo h($row['label_pertanyaan']); ?></div><?php if($row['tipe_input']==='select'): ?><div class="muted mt-1"><?php echo nl2br(h($row['opsi'])); ?></div><?php endif; ?></td><td><span class="pill"><?php echo h($types[$row['tipe_input']]??$row['tipe_input']); ?></span></td><td><?php echo $row['tipe_input']==='heading'?'—':((int)$row['wajib']?'Ya':'Tidak'); ?></td><td><span class="pill <?php echo (int)$row['aktif']?'on':'off'; ?>"><?php echo (int)$row['aktif']?'Aktif':'Nonaktif'; ?></span></td><td class="text-center text-nowrap"><a class="btn btn-sm btn-outline-primary" title="Edit" href="?section=<?php echo h($selected); ?>&edit=<?php echo (int)$row['id']; ?>#editor"><i class="fas fa-pen"></i></a> <form method="post" class="d-inline" onsubmit="return confirm('Hapus pertanyaan ini?');"><input type="hidden" name="csrf" value="<?php echo h($csrf); ?>"><input type="hidden" name="action" value="delete"><input type="hidden" name="section" value="<?php echo h($selected); ?>"><input type="hidden" name="id" value="<?php echo (int)$row['id']; ?>"><button class="btn btn-sm btn-outline-danger" title="Hapus"><i class="fas fa-trash"></i></button></form></td></tr>
+  <?php endforeach; endif; ?>
+  </tbody></table></div>
+ </section>
 </div>
-
 <script>
-document.addEventListener('DOMContentLoaded', function () {
-    const type = document.getElementById('tipeInput');
-    const opsiWrap = document.getElementById('opsiWrap');
-    const opsi = document.getElementById('opsi');
-    const wajibWrap = document.getElementById('wajibWrap');
-    const wajib = document.getElementById('wajib');
-    const headingInfo = document.getElementById('headingInfo');
-
-    function updateType() {
-        const isSelect = type.value === 'select';
-        const isHeading = type.value === 'heading';
-        opsiWrap.style.display = isSelect ? 'block' : 'none';
-        opsi.required = isSelect;
-        wajibWrap.style.display = isHeading ? 'none' : 'block';
-        headingInfo.style.display = isHeading ? 'block' : 'none';
-        if (isHeading) wajib.checked = false;
-    }
-    type.addEventListener('change', updateType);
-    updateType();
+document.addEventListener('DOMContentLoaded',function(){
+ const type=document.getElementById('type'),wrap=document.getElementById('optionsWrap'),options=document.getElementById('options'),required=document.getElementById('required');
+ function sync(){const needs=type.value==='select';wrap.style.display=needs?'block':'none';options.required=needs;if(type.value==='heading')required.checked=false;required.disabled=type.value==='heading';}
+ type.addEventListener('change',sync);sync();
 });
 </script>
-
-<?php include __DIR__ . '/footer.php'; ?>
+<?php include __DIR__.'/footer.php'; ?>

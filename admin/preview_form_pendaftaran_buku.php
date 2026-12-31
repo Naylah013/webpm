@@ -1,8 +1,6 @@
-
 <?php
 session_start();
 
-// Halaman preview hanya dapat dibuka oleh pengguna yang sudah login ke WebP4M.
 if (!isset($_SESSION['login'])) {
     header('Location: ../login.php');
     exit;
@@ -10,11 +8,150 @@ if (!isset($_SESSION['login'])) {
 
 require_once __DIR__ . '/../koneksi.php';
 
+/** Ambil pertanyaan aktif dari tabel konfigurasi Form Builder Buku ISBN. */
+function ambilPertanyaanBuku(mysqli $db, string $kode): array
+{
+    $allow = [
+        'A' => 'form_pertanyaan_buku_a',
+        'B' => 'form_pertanyaan_buku_b',
+        'PELENGKAP' => 'form_pertanyaan_buku_pelengkap'
+    ];
+    if (!isset($allow[$kode])) return [];
+    $table = $allow[$kode];
+    $rows = [];
+    $sql = "SELECT id, label_pertanyaan, tipe_input, wajib, opsi, urutan
+            FROM `$table` WHERE aktif = 1 ORDER BY urutan ASC, id ASC";
+    $res = mysqli_query($db, $sql);
+    if (!$res) {
+        error_log('Gagal membaca pertanyaan Form Builder ' . $kode . ': ' . mysqli_error($db));
+        return [];
+    }
+    while ($row = mysqli_fetch_assoc($res)) $rows[] = $row;
+    mysqli_free_result($res);
+    return $rows;
+}
+
+/**
+ * Hilangkan pertanyaan Form Builder yang sebenarnya sudah tersedia sebagai
+ * field bawaan formulir. Pencocokan dilakukan berdasarkan label yang
+ * dinormalisasi; pertanyaan khusus tetap ditampilkan.
+ */
+function normalisasiLabelPertanyaan(string $label): string
+{
+    $label = html_entity_decode($label, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $label = mb_strtolower(trim($label), 'UTF-8');
+    $label = preg_replace('/[^\p{L}\p{N}]+/u', ' ', $label);
+    return trim(preg_replace('/\s+/u', ' ', $label));
+}
+
+function pertanyaanAdalahFieldBawaan(string $label, string $kode): bool
+{
+    $label = normalisasiLabelPertanyaan($label);
+    $inti = [
+        'A' => [
+            'nama lengkap', 'gelar akademik', 'nidn nidk nip nik',
+            'nama penulis lengkap', 'judul naskah', 'bidang ilmu',
+            'sumber pembelajaran mata kuliah',
+            'sumber untuk pembelajaran mata kuliah apa',
+            'hasil terjemahan atau saduran',
+            'revisi buku yang sudah terbit sebelumnya',
+            'kumpulan hasil penelitian', 'pernyataan kepemilikan naskah',
+            'naskah yang saya ajukan merupakan milik',
+            'naskah bebas dari plagiarisme', 'bebas dari plagiarisme',
+            'nama penandatangan', 'perihal'
+        ],
+        'B' => [
+            'daftar penulis', 'ketua dan anggota',
+            'pengalaman penelitian 5 tahun terakhir',
+            'pengalaman publikasi 5 tahun terakhir',
+            'pengalaman penerbitan buku 10 tahun terakhir',
+            'nama penandatangan', 'perihal'
+        ],
+        'PELENGKAP' => []
+    ];
+
+    foreach ($inti[$kode] ?? [] as $field) {
+        if ($label === normalisasiLabelPertanyaan($field)) return true;
+    }
+    return false;
+}
+
+/** Render hanya pertanyaan tambahan, bukan field inti yang sudah tersedia. */
+function renderPertanyaanBuku(array $rows, string $kode): void
+{
+    $tambahan = [];
+    foreach ($rows as $row) {
+        $type = (string)($row['tipe_input'] ?? 'text');
+        $label = (string)($row['label_pertanyaan'] ?? '');
+        if ($type !== 'heading' && pertanyaanAdalahFieldBawaan($label, $kode)) {
+            continue;
+        }
+        $tambahan[] = $row;
+    }
+
+    if (!$tambahan) return;
+
+    echo '<div class="dynamic-form-section border rounded-3 p-3 mt-4 mb-3">';
+
+    foreach ($tambahan as $q) {
+        $id = (int)$q['id'];
+        $label = htmlspecialchars((string)$q['label_pertanyaan'], ENT_QUOTES, 'UTF-8');
+        $type = (string)$q['tipe_input'];
+        $required = (int)$q['wajib'] === 1 && $type !== 'heading';
+        $reqAttr = $required ? ' required' : '';
+        $reqClass = $required ? ' required-field' : '';
+        $opts = preg_split('/\r\n|\r|\n/', (string)($q['opsi'] ?? '')) ?: [];
+        $opts = array_values(array_filter(array_map('trim', $opts), static fn($v) => $v !== ''));
+
+        echo '<div class="mb-3">';
+        if ($type === 'heading') {
+            echo '<h6 class="fw-bold border-bottom pb-2 mb-2">' . $label . '</h6>';
+        } else {
+            echo '<label class="form-label fw-semibold" for="dynamic_' . $kode . '_' . $id . '">' . $label . ($required ? ' <span class="text-danger">*</span>' : '') . '</label>';
+            $common = ' class="form-control dynamic-question' . $reqClass . '" data-question-id="' . $id . '" data-question-section="' . $kode . '" data-group="' . $kode . '" data-question-required="' . ($required ? '1' : '0') . '" name="dynamic_questions[' . $kode . '][' . $id . ']"';
+            if ($type === 'textarea') {
+                echo '<textarea id="dynamic_' . $kode . '_' . $id . '"' . $common . ' rows="3"' . $reqAttr . '></textarea>';
+            } elseif ($type === 'number') {
+                echo '<input type="number" id="dynamic_' . $kode . '_' . $id . '"' . $common . $reqAttr . '>';
+            } elseif ($type === 'select') {
+                echo '<select id="dynamic_' . $kode . '_' . $id . '"' . $common . $reqAttr . '><option value="">-- Pilih Jawaban --</option>';
+                foreach ($opts as $opt) {
+                    $safe = htmlspecialchars($opt, ENT_QUOTES, 'UTF-8');
+                    echo '<option value="' . $safe . '">' . $safe . '</option>';
+                }
+                echo '</select>';
+            } else {
+                echo '<input type="text" id="dynamic_' . $kode . '_' . $id . '"' . $common . $reqAttr . '>';
+            }
+        }
+        echo '</div>';
+    }
+    echo '</div>';
+}
+
+
 if (empty($_SESSION['csrf_buku_isbn'])) {
     $_SESSION['csrf_buku_isbn'] = bin2hex(random_bytes(32));
 }
 
 date_default_timezone_set('Asia/Jakarta');
+
+$pertanyaanBukuA = ambilPertanyaanBuku($koneksi, 'A');
+$pertanyaanBukuB = ambilPertanyaanBuku($koneksi, 'B');
+$pertanyaanBukuPelengkap = ambilPertanyaanBuku($koneksi, 'PELENGKAP');
+
+// Status program Buku ISBN mengikuti pengaturan yang dikendalikan Admin.
+$programBukuAktif = true;
+try {
+    $cekPengaturan = mysqli_query($koneksi, "SELECT buku_isbn_aktif FROM pengaturan_fasilitasi WHERE id = 1 LIMIT 1");
+    if ($cekPengaturan && mysqli_num_rows($cekPengaturan) > 0) {
+        $pengaturanBuku = mysqli_fetch_assoc($cekPengaturan);
+        $programBukuAktif = (int)($pengaturanBuku['buku_isbn_aktif'] ?? 0) === 1;
+    }
+} catch (Throwable $e) {
+    error_log('Gagal membaca pengaturan Buku ISBN: ' . $e->getMessage());
+    $programBukuAktif = false;
+}
 
 // ============================================================
 // PENGUNCIAN FORMULIR BERDASARKAN PENGUMUMAN ADMIN
@@ -103,7 +240,12 @@ try {
     $alasanKunci = 'Sistem tidak dapat memverifikasi status pendaftaran. Silakan hubungi Admin P4M.';
 }
 
-// Mode preview admin: tampilkan seluruh formulir dosen tanpa mengikuti status buka/tutup pendaftaran.
+if (!$programBukuAktif) {
+    $pendaftaranDibuka = false;
+    $alasanKunci = 'Program Fasilitasi Buku Ber-ISBN sedang dinonaktifkan oleh Admin.';
+}
+
+// Mode preview: tampilkan formulir tanpa mengikuti status buka/tutup program.
 $isPreviewAdmin = true;
 $pendaftaranDibuka = true;
 $alasanKunci = '';
@@ -431,6 +573,22 @@ $alasanKunci = '';
         <a href="kelola_form_pendaftaran_buku.php" class="btn btn-outline-primary btn-sm"><i class="bi bi-arrow-left me-1"></i>Kembali ke Kelola Form</a>
     </div>
 
+    <?php if (isset($_GET['status']) && $_GET['status'] === 'success'): ?>
+
+        <div class="alert alert-success alert-dismissible fade show no-print" role="alert">
+            <strong>Pengajuan berhasil dikirim.</strong>
+            Data dan berkas sudah tersimpan dan menunggu verifikasi admin.
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+
+    <?php elseif (isset($_GET['status']) && $_GET['status'] === 'error'): ?>
+
+        <div class="alert alert-danger no-print" role="alert">
+            Pengajuan belum berhasil dikirim. Periksa kembali data dan berkas, lalu coba lagi.
+        </div>
+
+    <?php endif; ?>
+
     <div class="mb-4 no-print">
         <p class="text-uppercase text-muted fw-bold mb-1" style="letter-spacing: 1px; font-size: 0.8rem;">
             Program Fasilitasi
@@ -520,15 +678,7 @@ $alasanKunci = '';
                     </div>
                 </div>
 
-                <div class="row mb-2">
-                    <div class="col-md-4 fw-semibold">Gelar Akademik</div>
-                    <div class="col-md-8">
-                        <input type="text" id="in_gelar" class="form-control required-field"
-                            onkeyup="syncData()" oninput="syncData()" data-group="A">
-                    </div>
-                </div>
-
-                <div class="row mb-2">
+                                <div class="row mb-2">
                     <div class="col-md-4 fw-semibold">NIDN/NIDK/NIP/NIK</div>
                     <div class="col-md-8">
                         <input type="text" id="in_nidn" class="form-control required-field"
@@ -536,15 +686,7 @@ $alasanKunci = '';
                     </div>
                 </div>
 
-                <div class="row mb-2">
-                    <div class="col-md-4 fw-semibold">Nama penulis lengkap</div>
-                    <div class="col-md-8">
-                        <input type="text" id="in_penulis" class="form-control required-field"
-                            onkeyup="syncData()" oninput="syncData()" data-group="A">
-                    </div>
-                </div>
-
-                <div class="row mb-3">
+                                <div class="row mb-3">
                     <div class="col-md-4 fw-semibold">Judul Naskah</div>
                     <div class="col-md-8">
                         <input type="text" id="in_judul" class="form-control required-field"
@@ -561,7 +703,7 @@ $alasanKunci = '';
                 </div>
 
                 <div class="row mb-4">
-                    <div class="col-md-4 fw-semibold">Sumber pembelajaran mata kuliah</div>
+                    <div class="col-md-4 fw-semibold">Sumber untuk pembelajaran mata kuliah apa?</div>
                     <div class="col-md-8">
                         <input type="text" id="in_sumber" class="form-control required-field"
                             onkeyup="syncData()" oninput="syncData()" data-group="A">
@@ -621,7 +763,6 @@ $alasanKunci = '';
                     </div>
                 </div>
 
-
                 <!-- TTE BAGIAN A -->
                 <div class="row mb-4 mt-4 border-top pt-3">
                     <div class="col-12">
@@ -637,11 +778,10 @@ $alasanKunci = '';
                                 <input
                                     type="text"
                                     id="tte_nama"
-                                    class="form-control required-field"
-                                    placeholder="Masukkan nama penandatangan"
+                                    class="form-control"
+                                    placeholder="Terisi otomatis dari Nama Lengkap"
                                     data-group="A"
-                                    onkeyup="syncData()"
-                                    oninput="syncData()"
+                                    readonly
                                 >
                             </div>
 
@@ -650,11 +790,9 @@ $alasanKunci = '';
                                 <input
                                     type="text"
                                     id="tte_perihal"
-                                    class="form-control required-field"
-                                    placeholder="Contoh: Persetujuan Surat Pernyataan"
-                                    data-group="A"
-                                    onkeyup="syncData()"
-                                    oninput="syncData()"
+                                    class="form-control"
+                                    value="Pengajuan Program Fasilitasi Buku Ber-ISBN"
+                                    readonly
                                 >
                             </div>
                         </div>
@@ -680,6 +818,8 @@ $alasanKunci = '';
                     </div>
                 </div>
 
+                <?php renderPertanyaanBuku($pertanyaanBukuA, 'A'); ?>
+
                 <div class="d-flex justify-content-end mt-3">
                     <button type="button" class="btn btn-primary" onclick="nextWizard('A')">
                         Selanjutnya ke Lampiran B <i class="bi bi-arrow-right ms-1"></i>
@@ -696,7 +836,6 @@ $alasanKunci = '';
                         Lampiran B: Biodata Penulis
                     </div>
                 </div>
-
 
                 <div class="d-flex align-items-center mb-2">
                     <label class="form-label fw-bold mb-0">
@@ -755,7 +894,7 @@ $alasanKunci = '';
                         <div class="row g-3">
                             <div class="col-md-6">
                                 <label class="form-label">Nama penandatangan</label>
-                                <input type="text" id="tte_nama_B" class="form-control" placeholder="Nama penandatangan" oninput="syncData()">
+                                <input type="text" id="tte_nama_B" class="form-control" placeholder="Terisi otomatis dari penulis utama" readonly>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label">Perihal</label>
@@ -771,6 +910,8 @@ $alasanKunci = '';
                         </div>
                     </div>
                 </div>
+
+                <?php renderPertanyaanBuku($pertanyaanBukuB, 'B'); ?>
 
                 <div class="d-flex justify-content-between mt-4">
                     <button type="button" class="btn btn-outline-secondary" onclick="showWizardStep('A')">
@@ -820,6 +961,8 @@ $alasanKunci = '';
                     <input type="file" name="pdf_bagian_a" id="pdf_bagian_a" accept=".pdf,application/pdf" hidden>
                     <input type="file" name="pdf_bagian_b" id="pdf_bagian_b" accept=".pdf,application/pdf" hidden>
 
+
+                    <?php renderPertanyaanBuku($pertanyaanBukuPelengkap, 'PELENGKAP'); ?>
 
                     <div class="mb-3">
                         <label for="nama_pengusul" class="form-label fw-bold">Nama</label>
@@ -931,9 +1074,9 @@ $alasanKunci = '';
                         <button type="button" class="btn btn-outline-secondary" onclick="showWizardStep('B')">
                             <i class="bi bi-arrow-left me-1"></i> Kembali ke Lampiran B
                         </button>
-                        <button type="button" class="btn btn-lg" style="background-color: #64748b; color: white;" disabled title="Pengiriman dinonaktifkan pada mode preview">
-                            <i class="bi bi-eye me-2"></i>
-                            Mode Preview — Tidak Dapat Mengirim
+                        <button type="submit" class="btn btn-lg" style="background-color: #0b3b6f; color: white;">
+                            <i class="bi bi-send me-2"></i>
+                            Kirim ke Admin
                         </button>
                     </div>
 
@@ -969,11 +1112,7 @@ $alasanKunci = '';
         <div class="print-value" id="out_A_nama"></div>
     </div>
 
-    <div class="print-row">
-        <div class="print-label">Gelar Akademik</div>
-        <div class="print-colon">:</div>
-        <div class="print-value" id="out_A_gelar"></div>
-    </div>
+
 
     <div class="print-row">
         <div class="print-label">NIDN/NIDK/NIP/NIK</div>
@@ -981,11 +1120,7 @@ $alasanKunci = '';
         <div class="print-value" id="out_A_nidn"></div>
     </div>
 
-    <div class="print-row">
-        <div class="print-label">Nama penulis lengkap</div>
-        <div class="print-colon">:</div>
-        <div class="print-value" id="out_A_penulis"></div>
-    </div>
+
 
     <br>
 
@@ -1094,10 +1229,59 @@ $alasanKunci = '';
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 
 <?php if ($pendaftaranDibuka): ?>
 
 <script>
+/* ============================================================
+   SWEETALERT HELPER
+============================================================ */
+
+function swalSuccess(title, text = '') {
+    return Swal.fire({
+        icon: 'success',
+        title: title,
+        text: text,
+        confirmButtonColor: '#0b3b6f',
+        confirmButtonText: 'OK',
+        allowOutsideClick: false
+    });
+}
+
+function swalError(title, text = '') {
+    return Swal.fire({
+        icon: 'error',
+        title: title,
+        text: text,
+        confirmButtonColor: '#0b3b6f',
+        confirmButtonText: 'OK',
+        allowOutsideClick: false
+    });
+}
+
+function swalWarning(title, text = '') {
+    return Swal.fire({
+        icon: 'warning',
+        title: title,
+        text: text,
+        confirmButtonColor: '#0b3b6f',
+        confirmButtonText: 'OK',
+        allowOutsideClick: false
+    });
+}
+
+function swalInfo(title, text = '') {
+    return Swal.fire({
+        icon: 'info',
+        title: title,
+        text: text,
+        confirmButtonColor: '#0b3b6f',
+        confirmButtonText: 'OK',
+        allowOutsideClick: false
+    });
+}
+
 /* ============================================================
    STATE
 ============================================================ */
@@ -1106,6 +1290,8 @@ let penulisBCounter = 0;
 let penelitianCounter = 0;
 let publikasiCounter = 0;
 let bukuCounter = 0;
+
+const PERIHAL_TTE = 'Pengajuan Program Fasilitasi Buku Ber-ISBN';
 
 
 /* ============================================================
@@ -1133,201 +1319,68 @@ function getTanggalHariIni() {
 
 function addPenulisB() {
     penulisBCounter++;
-
     const id = penulisBCounter;
-
     const isKetua = document.querySelectorAll('.penulis-b-card').length === 0;
-    const optionalMember = !isKetua;
-
     const card = document.createElement('div');
-
     card.className = 'member-card penulis-b-card';
     card.dataset.id = id;
 
-    card.innerHTML = `
-        ${!isKetua ? `
-            <button type="button"
-                class="btn btn-sm btn-outline-danger btn-remove-member"
-                onclick="removePenulisB(${id})">
-                <i class="bi bi-x-lg"></i>
-            </button>
-        ` : ''}
-
-        <div class="d-flex align-items-center mb-2">
-            <span class="badge-utama me-2">
-                ${isKetua ? 'KETUA / PENULIS UTAMA' : 'ANGGOTA'}
-            </span>
-            <span class="text-muted small">Penulis B #${id}</span>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">Nama Lengkap</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-nama ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">Gelar Akademik</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-gelar ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">NIDN/NIDK/NIP/NIK</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-nidn ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">Alamat Rumah</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-alamat ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">No HP</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-hp ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">Email</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-email ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-2">
-            <div class="col-md-4 fw-semibold">Alamat Kantor</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-kantor ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <div class="row mb-3">
-            <div class="col-md-4 fw-semibold">Telepon Kantor</div>
-            <div class="col-md-8">
-                <input type="text" class="form-control p-telp"
-                    onkeyup="syncData()" oninput="syncData()">
-            </div>
-        </div>
-
-        <label class="fw-bold mb-2">Riwayat Pendidikan</label>
-
-        <table class="table table-bordered mb-3">
-            <tr>
-                <th>Jenjang</th>
-                <th>Tahun Lulus</th>
-                <th>Perguruan Tinggi</th>
-                <th>Bidang Spesialisasi</th>
-            </tr>
-
-            <tr>
-                <td>S-1</td>
-                <td><input type="text" class="form-control p-s1t ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-s1p ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-s1b ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-
-            <tr>
-                <td>S-2</td>
-                <td><input type="text" class="form-control p-s2t"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-s2p"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-s2b"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-
-            <tr>
-                <td>S-3</td>
-                <td><input type="text" class="form-control p-s3t"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-s3p"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-s3b"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-        </table>
-
-        <label class="fw-bold mb-2">Mata Kuliah yang Diampu 3 Tahun Terakhir</label>
-
-        <table class="table table-bordered mb-2">
-            <tr>
-                <th>No</th>
-                <th>Nama Mata Kuliah</th>
-                <th>Strata</th>
-            </tr>
-
-            <tr>
-                <td>1</td>
-                <td><input type="text" class="form-control p-mk1 ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-mk1s ${optionalMember ? '' : 'required-field'}"
-                    data-group="B" onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-
-            <tr>
-                <td>2</td>
-                <td><input type="text" class="form-control p-mk2"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-mk2s"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-
-            <tr>
-                <td>3</td>
-                <td><input type="text" class="form-control p-mk3"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-mk3s"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-
-            <tr>
-                <td>4</td>
-                <td><input type="text" class="form-control p-mk4"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-                <td><input type="text" class="form-control p-mk4s"
-                    onkeyup="syncData()" oninput="syncData()"></td>
-            </tr>
-        </table>
-
-
-    `;
-
+    if (!isKetua) {
+        card.innerHTML = `
+            <button type="button" class="btn btn-sm btn-outline-danger btn-remove-member" onclick="removePenulisB(${id})"><i class="bi bi-x-lg"></i></button>
+            <div class="d-flex align-items-center mb-3"><span class="badge-utama me-2">ANGGOTA</span><span class="text-muted small">Anggota #${id - 1}</span></div>
+            <div class="row g-3">
+                <div class="col-md-4"><label class="form-label">Nama</label><input type="text" class="form-control p-nama" oninput="syncData()"></div>
+                <div class="col-md-4"><label class="form-label">NIK</label><input type="text" class="form-control p-nidn" oninput="syncData()"></div>
+                <div class="col-md-4"><label class="form-label">Bidang Keilmuan</label><input type="text" class="form-control p-bidang-anggota" oninput="syncData()"></div>
+            </div>`;
+    } else {
+        card.innerHTML = `
+            <div class="d-flex align-items-center mb-3"><span class="badge-utama me-2">PENGUSUL / PENULIS UTAMA</span><span class="text-muted small">Biodata Pengusul</span></div>
+            <div class="row mb-2"><div class="col-md-4 fw-semibold">Nama Lengkap</div><div class="col-md-8"><input type="text" class="form-control p-nama required-field" data-group="B" oninput="syncData()"></div></div>
+            <div class="row mb-2"><div class="col-md-4 fw-semibold">NIDN/NIDK/NIP/NIK</div><div class="col-md-8"><input type="text" class="form-control p-nidn required-field" data-group="B" oninput="syncData()"></div></div>
+            <div class="row mb-2"><div class="col-md-4 fw-semibold">Alamat Rumah</div><div class="col-md-8"><input type="text" class="form-control p-alamat required-field" data-group="B" oninput="syncData()"></div></div>
+            <div class="row mb-2"><div class="col-md-4 fw-semibold">No HP</div><div class="col-md-8"><input type="text" class="form-control p-hp required-field" data-group="B" oninput="syncData()"></div></div>
+            <div class="row mb-2"><div class="col-md-4 fw-semibold">Email</div><div class="col-md-8"><input type="email" class="form-control p-email required-field" data-group="B" oninput="syncData()"></div></div>
+            <div class="row mb-2"><div class="col-md-4 fw-semibold">Alamat Kantor</div><div class="col-md-8"><input type="text" class="form-control p-kantor required-field" data-group="B" oninput="syncData()"></div></div>
+            <div class="row mb-3"><div class="col-md-4 fw-semibold">Telepon Kantor</div><div class="col-md-8"><input type="text" class="form-control p-telp" oninput="syncData()"></div></div>
+            <label class="fw-bold mb-2">Riwayat Pendidikan</label>
+            <table class="table table-bordered mb-3"><tr><th>Jenjang</th><th>Tahun Lulus</th><th>Perguruan Tinggi</th><th>Bidang Keilmuan</th></tr>
+            ${['S-1','S-2','S-3'].map((jenjang,i)=>`<tr><td>${jenjang}</td><td><input type="text" class="form-control p-s${i+1}t ${i===0?'required-field':''}" ${i===0?'data-group="B"':''} oninput="syncData()"></td><td><input type="text" class="form-control p-s${i+1}p ${i===0?'required-field':''}" ${i===0?'data-group="B"':''} oninput="syncData()"></td><td><input type="text" class="form-control p-s${i+1}b ${i===0?'required-field':''}" ${i===0?'data-group="B"':''} oninput="syncData()"></td></tr>`).join('')}</table>
+            <label class="fw-bold mb-2">Mata Kuliah yang Diampu 3 Tahun Terakhir</label>
+            <table class="table table-bordered mb-2"><tr><th>No</th><th>Nama Mata Kuliah</th><th>Strata</th></tr>
+            ${[1,2,3,4].map(i=>`<tr><td>${i}</td><td><input type="text" class="form-control p-mk${i}" ${i===1?'required':''} oninput="syncData()"></td><td><select class="form-select p-mk${i}s" ${i===1?'required':''} onchange="syncData()"><option value="">Pilih strata</option><option>D2</option><option>D3</option><option>D4</option><option>S1</option><option>S2 (Magister Terapan/Magister)</option><option>S3 (Doktor)</option></select></td></tr>`).join('')}</table>`;
+    }
     document.getElementById('penulisBList').appendChild(card);
-
     syncData();
 }
 
-
 function removePenulisB(id) {
-    if (!confirm('Hapus penulis ini?')) return;
+    Swal.fire({
+        icon: 'question',
+        title: 'Hapus Penulis?',
+        text: 'Data penulis ini akan dihapus dari daftar.',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: 'Ya, Hapus',
+        cancelButtonText: 'Batal',
+        allowOutsideClick: false
+    }).then((result) => {
+        if (!result.isConfirmed) return;
 
-    const card = document.querySelector(
-        `.penulis-b-card[data-id="${id}"]`
-    );
+        const card = document.querySelector(
+            `.penulis-b-card[data-id="${id}"]`
+        );
 
-    if (card) {
-        card.remove();
-    }
+        if (card) {
+            card.remove();
+        }
 
-    syncData();
+        syncData();
+
+        swalSuccess('Penulis Dihapus', 'Data penulis berhasil dihapus dari daftar.');
+    });
 }
 
 
@@ -1358,20 +1411,20 @@ function addRow(type) {
             <div class="row g-2">
                 <div class="col-md-2">
                     <label class="form-label small">Tahun</label>
-                    <input type="text" class="form-control r-pen-t required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pen-t"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-6">
                     <label class="form-label small">Topik/Judul</label>
-                    <input type="text" class="form-control r-pen-j required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pen-j"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-4">
                     <label class="form-label small">Sumber Dana</label>
-                    <input type="text" class="form-control r-pen-d required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pen-d"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
             </div>
         `;
@@ -1400,38 +1453,38 @@ function addRow(type) {
             <div class="row g-2">
                 <div class="col-md-3">
                     <label class="form-label small">Nama Penulis</label>
-                    <input type="text" class="form-control r-pub-p required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pub-p"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-1">
                     <label class="form-label small">Tahun</label>
-                    <input type="text" class="form-control r-pub-t required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pub-t"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-3">
                     <label class="form-label small">Judul Artikel</label>
-                    <input type="text" class="form-control r-pub-j required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pub-j"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-2">
                     <label class="form-label small">Nama Berkala</label>
-                    <input type="text" class="form-control r-pub-b required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pub-b"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-1">
                     <label class="form-label small">Vol/Hal</label>
-                    <input type="text" class="form-control r-pub-v required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pub-v"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-2">
                     <label class="form-label small">Akreditasi</label>
-                    <input type="text" class="form-control r-pub-a required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-pub-a"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
             </div>
         `;
@@ -1460,32 +1513,32 @@ function addRow(type) {
             <div class="row g-2">
                 <div class="col-md-3">
                     <label class="form-label small">Nama Penulis</label>
-                    <input type="text" class="form-control r-buk-p required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-buk-p"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-3">
                     <label class="form-label small">Judul Buku</label>
-                    <input type="text" class="form-control r-buk-j required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-buk-j"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-1">
                     <label class="form-label small">Tahun</label>
-                    <input type="text" class="form-control r-buk-t required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-buk-t"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-2">
                     <label class="form-label small">Penerbit</label>
-                    <input type="text" class="form-control r-buk-pt required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-buk-pt"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
 
                 <div class="col-md-3">
                     <label class="form-label small">ISBN</label>
-                    <input type="text" class="form-control r-buk-i required-field"
-                        data-group="B" onkeyup="syncData()" oninput="syncData()">
+                    <input type="text" class="form-control r-buk-i"
+                        onkeyup="syncData()" oninput="syncData()">
                 </div>
             </div>
         `;
@@ -1498,15 +1551,29 @@ function addRow(type) {
 
 
 function removeRow(btn) {
-    if (!confirm('Hapus baris ini?')) return;
+    Swal.fire({
+        icon: 'question',
+        title: 'Hapus Baris?',
+        text: 'Baris ini akan dihapus dari daftar.',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: 'Ya, Hapus',
+        cancelButtonText: 'Batal',
+        allowOutsideClick: false
+    }).then((result) => {
+        if (!result.isConfirmed) return;
 
-    const row = btn.closest('.dynamic-row');
+        const row = btn.closest('.dynamic-row');
 
-    if (row) {
-        row.remove();
-    }
+        if (row) {
+            row.remove();
+        }
 
-    syncData();
+        syncData();
+
+        swalSuccess('Baris Dihapus', 'Baris berhasil dihapus dari daftar.');
+    });
 }
 
 
@@ -1516,11 +1583,17 @@ function removeRow(btn) {
 
 function generateTTE_B() {
     const nama = document.getElementById('tte_nama_B')?.value.trim() || '';
-    const perihal = 'Pengajuan Program Fasilitasi Buku Ber-ISBN';
+    const perihal = PERIHAL_TTE;
     const perihalInput = document.getElementById('tte_perihal_B');
     if (perihalInput) perihalInput.value = perihal;
-    if (!nama) { alert('Nama penandatangan wajib diisi untuk TTE Bagian B.'); return; }
-    if (typeof QRCode === 'undefined') { alert('Library QR Code belum berhasil dimuat. Periksa koneksi internet.'); return; }
+    if (!nama) {
+        swalWarning('Nama Penandatangan Kosong', 'Nama penandatangan wajib diisi untuk TTE Bagian B.');
+        return;
+    }
+    if (typeof QRCode === 'undefined') {
+        swalError('Library QR Code Gagal Dimuat', 'Periksa koneksi internet Anda, lalu muat ulang halaman.');
+        return;
+    }
     const tanggal = new Date().toISOString();
     const url = new URL('verify_tte.php', window.location.href);
     url.searchParams.set('nama', nama);
@@ -1531,6 +1604,8 @@ function generateTTE_B() {
     new QRCode(qrContainer, { text: url.toString(), width: 120, height: 120, correctLevel: QRCode.CorrectLevel.H });
     document.getElementById('tte_qr_preview_B').style.display = 'block';
     document.getElementById('formContainer').dataset.tteBGenerated = 'true';
+
+    swalSuccess('TTE Bagian B Berhasil Dibuat', 'QR Code TTE Bagian B sudah siap digunakan.');
 }
 
 
@@ -1546,14 +1621,8 @@ function syncData() {
     document.getElementById('out_A_nama').innerText =
         document.getElementById('in_nama').value;
 
-    document.getElementById('out_A_gelar').innerText =
-        document.getElementById('in_gelar').value;
-
     document.getElementById('out_A_nidn').innerText =
         document.getElementById('in_nidn').value;
-
-    document.getElementById('out_A_penulis').innerText =
-        document.getElementById('in_penulis').value;
 
     document.getElementById('out_A_judul').innerText =
         document.getElementById('in_judul').value;
@@ -1565,8 +1634,25 @@ function syncData() {
         document.getElementById('in_sumber').value;
 
     document.getElementById('out_A_ttd_nama').innerText =
-        document.getElementById('tte_nama').value.trim() ||
         document.getElementById('in_nama').value;
+
+    /* TTE Bagian A: nama otomatis dari Nama Lengkap, perihal tetap. */
+    const tteNamaA = document.getElementById('tte_nama');
+    if (tteNamaA) tteNamaA.value = document.getElementById('in_nama').value;
+
+    const ttePerihalA = document.getElementById('tte_perihal');
+    if (ttePerihalA) ttePerihalA.value = PERIHAL_TTE;
+
+    /* TTE Bagian B: nama otomatis dari penulis utama (kartu pertama). */
+    const firstAuthorForTte = document.querySelector('.penulis-b-card');
+    const tteNamaB = document.getElementById('tte_nama_B');
+    if (tteNamaB) {
+        const namaUtama = firstAuthorForTte?.querySelector('.p-nama')?.value || '';
+        tteNamaB.value = namaUtama;
+    }
+
+    const ttePerihalB = document.getElementById('tte_perihal_B');
+    if (ttePerihalB) ttePerihalB.value = PERIHAL_TTE;
 
     const valTerjemahan =
         document.querySelector('input[name="is_terjemahan"]:checked')?.value || 'Tidak';
@@ -1612,7 +1698,7 @@ function syncData() {
             : '<s>bebas dari plagiarisme</s> (tidak dinyatakan)';
     }
 
-    // Nama, gelar, dan nomor identitas pengusul disalin ke penulis utama di Lampiran B.
+    // Nama dan nomor identitas pengusul disalin ke penulis utama di Lampiran B.
     const firstAuthor = document.querySelector('.penulis-b-card');
     if (firstAuthor) {
         const syncAuthorField = (selector, sourceId) => {
@@ -1628,7 +1714,6 @@ function syncData() {
         };
 
         syncAuthorField('.p-nama', 'in_nama');
-        syncAuthorField('.p-gelar', 'in_gelar');
         syncAuthorField('.p-nidn', 'in_nidn');
     }
 
@@ -1645,343 +1730,49 @@ function syncData() {
 ============================================================ */
 
 function generatePrintB() {
-
     const container = document.getElementById('print-area-B');
-
-    container.innerHTML = '';
-
-    const penulisCards = document.querySelectorAll('.penulis-b-card');
-
-    if (penulisCards.length === 0) {
-        container.innerHTML = '<p>Belum ada data penulis.</p>';
-        return;
-    }
-
-    penulisCards.forEach((card, idx) => {
-
-        if (idx > 0 && !card.querySelector('.p-nama')?.value.trim()) return;
-
-        const block = document.createElement('div');
-
-        if (idx > 0) {
-            const pageBreak = document.createElement('div');
-            pageBreak.className = 'page-break';
-            block.appendChild(pageBreak);
-        }
-
-        const get = (cls) => {
-            const el = card.querySelector('.' + cls);
-            return el ? el.value : '';
-        };
-
-        // RIWAYAT PENELITIAN
-        let penRows = '';
-
-        document.querySelectorAll('#penelitianList .dynamic-row').forEach((r) => {
-
-            const tahun = r.querySelector('.r-pen-t')?.value || '';
-            const judul = r.querySelector('.r-pen-j')?.value || '';
-            const dana = r.querySelector('.r-pen-d')?.value || '';
-
-            if (tahun || judul || dana) {
-                penRows += `
-                    <tr>
-                        <td>${escapeHtml(tahun)}</td>
-                        <td>${escapeHtml(judul)}</td>
-                        <td>${escapeHtml(dana)}</td>
-                    </tr>
-                `;
-            }
-        });
-
-        if (!penRows) {
-            penRows = '<tr><td>&nbsp;</td><td></td><td></td></tr>';
-        }
-
-        // RIWAYAT PUBLIKASI
-        let pubRows = '';
-
-        document.querySelectorAll('#publikasiList .dynamic-row').forEach((r) => {
-
-            const penulis = r.querySelector('.r-pub-p')?.value || '';
-            const tahun = r.querySelector('.r-pub-t')?.value || '';
-            const judul = r.querySelector('.r-pub-j')?.value || '';
-            const berkala = r.querySelector('.r-pub-b')?.value || '';
-            const volume = r.querySelector('.r-pub-v')?.value || '';
-            const akreditasi = r.querySelector('.r-pub-a')?.value || '';
-
-            if (penulis || judul) {
-                pubRows += `
-                    <tr>
-                        <td>${escapeHtml(penulis)}</td>
-                        <td>${escapeHtml(tahun)}</td>
-                        <td>${escapeHtml(judul)}</td>
-                        <td>${escapeHtml(berkala)}</td>
-                        <td>${escapeHtml(volume)}</td>
-                        <td>${escapeHtml(akreditasi)}</td>
-                    </tr>
-                `;
-            }
-        });
-
-        if (!pubRows) {
-            pubRows = '<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr>';
-        }
-
-        // RIWAYAT BUKU
-        let bukRows = '';
-
-        document.querySelectorAll('#bukuList .dynamic-row').forEach((r) => {
-
-            const penulis = r.querySelector('.r-buk-p')?.value || '';
-            const judul = r.querySelector('.r-buk-j')?.value || '';
-            const tahun = r.querySelector('.r-buk-t')?.value || '';
-            const penerbit = r.querySelector('.r-buk-pt')?.value || '';
-            const isbn = r.querySelector('.r-buk-i')?.value || '';
-
-            if (penulis || judul) {
-                bukRows += `
-                    <tr>
-                        <td>${escapeHtml(penulis)}</td>
-                        <td>${escapeHtml(judul)}</td>
-                        <td>${escapeHtml(tahun)}</td>
-                        <td>${escapeHtml(penerbit)}</td>
-                        <td>${escapeHtml(isbn)}</td>
-                    </tr>
-                `;
-            }
-        });
-
-        if (!bukRows) {
-            bukRows = '<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td></tr>';
-        }
-
-        const label = idx === 0 ? 'PENULIS UTAMA' : `ANGGOTA ${idx}`;
-
-        // QR TTE Bagian B berada di panel TTE terpisah, bukan di dalam kartu penulis.
-        // Ambil hasil QR yang benar-benar dibuat dosen agar ikut masuk ke PDF.
-        let qrImgHtml = '';
-        const qrContainer = document.getElementById('tte_qrcode_B');
-        if (qrContainer) {
-            const img = qrContainer.querySelector('img');
-            const canvas = qrContainer.querySelector('canvas');
-            if (img && img.src) {
-                qrImgHtml = `<img src="${img.src}" style="width:60px;height:60px;object-fit:contain;margin:5px 0;">`;
-            } else if (canvas) {
-                qrImgHtml = `<img src="${canvas.toDataURL('image/png')}" style="width:60px;height:60px;object-fit:contain;margin:5px 0;">`;
-            }
-        }
-        const namaPenandatanganB = document.getElementById('tte_nama_B')?.value.trim() || get('p-nama');
-
-        block.innerHTML += `
-            <div class="print-title" style="text-align:center; margin-bottom:15px;">
-                LAMPIRAN B<br><br>
-                BIODATA PENULIS *<br>
-                PROGRAM FASILITASI PENERBITAN BUKU Ber-ISBN<br>
-                <small style="font-size:9pt;">(${label})</small>
-            </div>
-
-            <div class="print-row">
-                <div class="print-label">Nama Lengkap</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-nama'))}</div>
-            </div>
-
-            <div class="print-row">
-                <div class="print-label">Gelar Akademik</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-gelar'))}</div>
-            </div>
-
-            <div class="print-row">
-                <div class="print-label">NIDN/NIDK/NIP/NIK</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-nidn'))}</div>
-            </div>
-
-            <div class="print-row">
-                <div class="print-label">Alamat Rumah</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-alamat'))}</div>
-            </div>
-
-            <br>
-
-            <div class="print-row">
-                <div class="print-label">Nomor telepon/hp</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-hp'))}</div>
-            </div>
-
-            <div class="print-row">
-                <div class="print-label"><i>email</i></div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-email'))}</div>
-            </div>
-
-            <div class="print-row">
-                <div class="print-label">Alamat Kantor</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-kantor'))}</div>
-            </div>
-
-            <br>
-
-            <div class="print-row">
-                <div class="print-label">Telepon Kantor</div>
-                <div class="print-colon">:</div>
-                <div class="print-value">${escapeHtml(get('p-telp'))}</div>
-            </div>
-
-            <br>
-
-            <p style="font-weight:bold; margin-bottom:5px;">Riwayat Pendidikan</p>
-
-            <table class="print-table">
-                <tr>
-                    <th width="20%">Jenjang</th>
-                    <th width="20%">Tahun Lulus</th>
-                    <th>Perguruan Tinggi</th>
-                    <th>Bidang Spesialisasi</th>
-                </tr>
-
-                <tr>
-                    <td>S-1</td>
-                    <td>${escapeHtml(get('p-s1t'))}</td>
-                    <td>${escapeHtml(get('p-s1p'))}</td>
-                    <td>${escapeHtml(get('p-s1b'))}</td>
-                </tr>
-
-                <tr>
-                    <td>S-2</td>
-                    <td>${escapeHtml(get('p-s2t'))}</td>
-                    <td>${escapeHtml(get('p-s2p'))}</td>
-                    <td>${escapeHtml(get('p-s2b'))}</td>
-                </tr>
-
-                <tr>
-                    <td>S-3</td>
-                    <td>${escapeHtml(get('p-s3t'))}</td>
-                    <td>${escapeHtml(get('p-s3p'))}</td>
-                    <td>${escapeHtml(get('p-s3b'))}</td>
-                </tr>
-            </table>
-
-            <p style="font-weight:bold; margin-bottom:5px;">
-                Nama Mata Kuliah yang Diampu 3 tahun terakhir
-            </p>
-
-            <table class="print-table">
-                <tr>
-                    <th width="5%">No</th>
-                    <th>Nama Mata Kuliah</th>
-                    <th width="20%">Strata</th>
-                </tr>
-
-                <tr>
-                    <td style="text-align:center;">1</td>
-                    <td>${escapeHtml(get('p-mk1'))}</td>
-                    <td>${escapeHtml(get('p-mk1s'))}</td>
-                </tr>
-
-                <tr>
-                    <td style="text-align:center;">2</td>
-                    <td>${escapeHtml(get('p-mk2'))}</td>
-                    <td>${escapeHtml(get('p-mk2s'))}</td>
-                </tr>
-
-                <tr>
-                    <td style="text-align:center;">3</td>
-                    <td>${escapeHtml(get('p-mk3'))}</td>
-                    <td>${escapeHtml(get('p-mk3s'))}</td>
-                </tr>
-
-                <tr>
-                    <td style="text-align:center;">4</td>
-                    <td>${escapeHtml(get('p-mk4'))}</td>
-                    <td>${escapeHtml(get('p-mk4s'))}</td>
-                </tr>
-            </table>
-
-            <p style="font-weight:bold; margin-bottom:5px;">
-                Pengalaman Penelitian 5 Tahun Terakhir
-            </p>
-
-            <table class="print-table">
-                <tr>
-                    <th width="15%">Tahun</th>
-                    <th>Topik/Judul Penelitian</th>
-                    <th width="25%">Sumber Dana</th>
-                </tr>
-                ${penRows}
-            </table>
-
-            <p style="font-weight:bold; margin-bottom:5px;">
-                Pengalaman Publikasi di Berkala Ilmiah 5 Tahun Terakhir
-                (tidak termasuk prosiding seminar)
-            </p>
-
-            <table class="print-table">
-                <tr>
-                    <th>Nama(-nama)<br>penulis</th>
-                    <th>Tahun<br>terbit</th>
-                    <th>Judul<br>artikel</th>
-                    <th>Nama<br>berkala</th>
-                    <th>Volume<br>dan<br>halaman</th>
-                    <th>Status<br>akreditasi</th>
-                </tr>
-                ${pubRows}
-            </table>
-
-            <p style="font-weight:bold; margin-bottom:5px;">
-                Pengalaman Penerbitan Buku 10 Tahun Terakhir
-            </p>
-
-            <table class="print-table">
-                <tr>
-                    <th>Nama(-nama)<br>penulis</th>
-                    <th>Judul Buku</th>
-                    <th width="10%">Tahun</th>
-                    <th>Penerbit</th>
-                    <th>ISBN</th>
-                </tr>
-                ${bukRows}
-            </table>
-
-            <p style="font-size:9pt; margin-top:10px;">
-                Catatan:<br>
-                *Biodata wajib diisi dengan lengkap dan benar
-            </p>
-
-            <div class="ttd-area"
-                style="margin-top:15px; float:right; width:250px; text-align:center;">
-
-                <p>
-                    Batam, ${getTanggalHariIni()}<br>
-                    Pengusul,
-                </p>
-
-                ${qrImgHtml
-                    ? `<div style="height:60px; margin:5px 0;">${qrImgHtml}</div>`
-                    : '<br><br><br>'
-                }
-
-                <p style="border-top:1px solid #000; display:inline-block; padding:0 20px;">
-                    ( ${escapeHtml(namaPenandatanganB)} )
-                </p>
-            </div>
-
-            <div style="clear:both;"></div>
-        `;
-
-        container.appendChild(block);
-    });
+    const cards = Array.from(document.querySelectorAll('.penulis-b-card'));
+    if (!container || !cards.length) return;
+    const ketua = cards[0];
+    const get = (cls) => ketua.querySelector('.' + cls)?.value?.trim() || '';
+    const rows = (selector, classes, emptyCols) => {
+        const out = Array.from(document.querySelectorAll(selector)).map(row => classes.map(c => row.querySelector(c)?.value?.trim() || ''))
+            .filter(values => values.some(Boolean));
+        return out.length ? out.map(values => `<tr>${values.map(v=>`<td>${escapeHtml(v)}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${emptyCols}">&nbsp;</td></tr>`;
+    };
+    const anggota = cards.slice(1).filter(c => c.querySelector('.p-nama')?.value.trim()).map((c,i)=>`<tr><td>${i+1}</td><td>${escapeHtml(c.querySelector('.p-nama')?.value || '')}</td><td>${escapeHtml(c.querySelector('.p-nidn')?.value || '')}</td><td>${escapeHtml(c.querySelector('.p-bidang-anggota')?.value || '')}</td></tr>`).join('') || '<tr><td colspan="4">Tidak ada anggota.</td></tr>';
+    const pendidikan = ['1','2','3'].map(n=>`<tr><td>S-${n}</td><td>${escapeHtml(get('p-s'+n+'t'))}</td><td>${escapeHtml(get('p-s'+n+'p'))}</td><td>${escapeHtml(get('p-s'+n+'b'))}</td></tr>`).join('');
+    const mk = [1,2,3,4].map(n=>`<tr><td>${n}</td><td>${escapeHtml(get('p-mk'+n))}</td><td>${escapeHtml(get('p-mk'+n+'s'))}</td></tr>`).join('');
+    let qr=''; const qrBox=document.getElementById('tte_qrcode_B'); const img=qrBox?.querySelector('img'); const canvas=qrBox?.querySelector('canvas');
+    if(img?.src) qr=`<img src="${img.src}" style="width:60px;height:60px;object-fit:contain">`; else if(canvas) qr=`<img src="${canvas.toDataURL('image/png')}" style="width:60px;height:60px;object-fit:contain">`;
+    const tgl=getTanggalHariIni();
+    container.innerHTML = `
+      <div class="print-title">LAMPIRAN B<br><br>BIODATA PENULIS<br>PROGRAM FASILITASI PENERBITAN BUKU BER-ISBN</div>
+      <p style="font-weight:bold">Daftar Anggota Penulis</p>
+      <table class="print-table"><tr><th>No</th><th>Nama</th><th>NIK</th><th>Bidang Keilmuan</th></tr>${anggota}</table>
+      <p style="font-weight:bold">Biodata Pengusul / Penulis Utama</p>
+      <div class="print-row"><div class="print-label">Nama Lengkap</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-nama'))}</div></div>
+      <div class="print-row"><div class="print-label">NIDN/NIDK/NIP/NIK</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-nidn'))}</div></div>
+      <div class="print-row"><div class="print-label">Alamat Rumah</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-alamat'))}</div></div>
+      <div class="print-row"><div class="print-label">Nomor telepon/HP</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-hp'))}</div></div>
+      <div class="print-row"><div class="print-label">Email</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-email'))}</div></div>
+      <div class="print-row"><div class="print-label">Alamat Kantor</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-kantor'))}</div></div>
+      <div class="print-row"><div class="print-label">Telepon Kantor</div><div class="print-colon">:</div><div class="print-value">${escapeHtml(get('p-telp'))}</div></div>
+      <p style="font-weight:bold">Riwayat Pendidikan</p>
+      <table class="print-table"><tr><th>Jenjang</th><th>Tahun Lulus</th><th>Perguruan Tinggi</th><th>Bidang Keilmuan</th></tr>${pendidikan}</table>
+      <p style="font-weight:bold">Mata Kuliah yang Diampu 3 Tahun Terakhir</p>
+      <table class="print-table"><tr><th>No</th><th>Nama Mata Kuliah</th><th>Strata</th></tr>${mk}</table>
+      <p style="font-weight:bold">Pengalaman Penelitian 5 Tahun Terakhir</p>
+      <table class="print-table"><tr><th>Tahun</th><th>Topik/Judul</th><th>Sumber Dana</th></tr>${rows('#penelitianList .dynamic-row',['.r-pen-t','.r-pen-j','.r-pen-d'],3)}</table>
+      <p style="font-weight:bold">Pengalaman Publikasi 5 Tahun Terakhir</p>
+      <table class="print-table"><tr><th>Nama Penulis</th><th>Tahun</th><th>Judul Artikel</th><th>Nama Berkala</th><th>Volume/Halaman</th><th>Akreditasi</th></tr>${rows('#publikasiList .dynamic-row',['.r-pub-p','.r-pub-t','.r-pub-j','.r-pub-b','.r-pub-v','.r-pub-a'],6)}</table>
+      <p style="font-weight:bold">Pengalaman Penerbitan Buku 10 Tahun Terakhir</p>
+      <table class="print-table"><tr><th>Nama Penulis</th><th>Judul Buku</th><th>Tahun</th><th>Penerbit</th><th>ISBN</th></tr>${rows('#bukuList .dynamic-row',['.r-buk-p','.r-buk-j','.r-buk-t','.r-buk-pt','.r-buk-i'],5)}</table>
+      <div class="ttd-area" style="margin-top:20px;float:right;width:250px;text-align:center"><p>Batam, ${tgl}<br>Pengusul,</p>${qr||'<br><br><br>'}<p style="border-top:1px solid #000;display:inline-block;padding:0 20px">( ${escapeHtml(get('p-nama'))} )</p></div><div style="clear:both"></div>`;
 }
-
 
 /* ============================================================
    ESCAPE HTML
-   Mencegah karakter input merusak struktur HTML hasil PDF.
 ============================================================ */
 
 function escapeHtml(value) {
@@ -2055,15 +1846,18 @@ function validateAll() {
 function generateTTE() {
 
     const nama = document.getElementById('tte_nama').value.trim();
-    const perihal = document.getElementById('tte_perihal').value.trim();
+    const perihal = PERIHAL_TTE;
+
+    const perihalInput = document.getElementById('tte_perihal');
+    if (perihalInput) perihalInput.value = perihal;
 
     if (!nama || !perihal) {
-        alert('Nama penandatangan dan perihal wajib diisi.');
+        swalWarning('Data TTE Belum Lengkap', 'Nama penandatangan dan perihal wajib diisi.');
         return;
     }
 
     if (typeof QRCode === 'undefined') {
-        alert('Library QR Code belum berhasil dimuat. Periksa koneksi internet.');
+        swalError('Library QR Code Gagal Dimuat', 'Periksa koneksi internet Anda, lalu muat ulang halaman.');
         return;
     }
 
@@ -2120,6 +1914,8 @@ function generateTTE() {
         }
 
     }, 150);
+
+    swalSuccess('TTE Bagian A Berhasil Dibuat', 'QR Code TTE Bagian A sudah siap digunakan.');
 }
 
 
@@ -2144,7 +1940,6 @@ function getJenisBuku() {
 }
 
 function toggleRpsField() {
-    // RPS wajib untuk Bahan Ajar maupun Pedoman/Panduan.
     const wrapper = document.getElementById('rpsField');
     const input = document.querySelector('input[name="rps_bahan_ajar"]');
     if (wrapper) wrapper.style.display = 'block';
@@ -2159,7 +1954,6 @@ async function createPdfFromArea(section) {
     const source = document.getElementById(section === 'A' ? 'print-area-A' : 'print-area-B');
     if (!source) throw new Error('Konten Lampiran ' + section + ' tidak ditemukan.');
 
-    // Perbarui isi dokumen dari formulir, tetapi jangan mengubah template/markup aslinya.
     syncData();
     if (section === 'B') {
         generatePrintB();
@@ -2171,9 +1965,6 @@ async function createPdfFromArea(section) {
         throw new Error('Isi Lampiran ' + section + ' belum terbentuk. Periksa kembali data formulir.');
     }
 
-    // html2pdf berjalan pada screen media, sedangkan template asli menyimpan
-    // format dokumen di dalam @media print. Terapkan aturan print yang sama
-    // pada salinan sementara agar susunan, tabel, margin, dan tipografi tidak berubah.
     const staging = document.createElement('div');
     staging.setAttribute('aria-hidden', 'true');
     staging.style.cssText = [
@@ -2240,7 +2031,6 @@ async function createPdfFromArea(section) {
         if (document.fonts && document.fonts.ready) await document.fonts.ready;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
-        // Tunggu gambar QR TTE pada salinan benar-benar siap sebelum dibuat PDF.
         const cloneImages = Array.from(clone.querySelectorAll('img'));
         await Promise.all(cloneImages.map(img => {
             if (img.complete && img.naturalWidth > 0) return Promise.resolve();
@@ -2251,7 +2041,6 @@ async function createPdfFromArea(section) {
             });
         }));
 
-        // Pastikan ukuran konten sudah nyata sebelum rasterisasi.
         const rect = clone.getBoundingClientRect();
         if (rect.width < 100 || rect.height < 100) {
             throw new Error('Tata letak Lampiran ' + section + ' belum siap dirender.');
@@ -2359,7 +2148,10 @@ async function nextWizard(section) {
         : '.required-field[data-group="B"]');
     for (const field of fields) {
         if (!field.value || !field.value.trim()) {
-            alert('Lengkapi seluruh data wajib pada Lampiran ' + section + ' terlebih dahulu.');
+            swalWarning(
+                'Data Wajib Belum Lengkap',
+                'Lengkapi seluruh data wajib pada Lampiran ' + section + ' terlebih dahulu.'
+            );
             field.focus();
             return;
         }
@@ -2372,7 +2164,10 @@ async function nextWizard(section) {
         await generatePdfAndAttach(section);
         showWizardStep(section === 'A' ? 'B' : 'UPLOAD');
     } catch (error) {
-        alert(error.message || 'PDF Lampiran ' + section + ' gagal dibuat. Silakan coba lagi.');
+        swalError(
+            'PDF Lampiran ' + section + ' Gagal Dibuat',
+            error.message || 'PDF Lampiran ' + section + ' gagal dibuat. Silakan coba lagi.'
+        );
     } finally {
         if (button) { button.disabled = false; button.innerHTML = button.dataset.oldText || (section === 'A' ? 'Selanjutnya ke Lampiran B' : 'Selanjutnya ke Unggah Berkas'); }
     }
@@ -2403,17 +2198,16 @@ function getRadio(name) {
 
 function kumpulkanJawabanPertanyaan() {
     const jawaban = {};
-
     document.querySelectorAll('.dynamic-question').forEach((field) => {
-        const id = field.dataset.questionId;
-        const bagian = field.dataset.questionSection || '';
+        const id = String(field.dataset.questionId || '');
+        const bagian = String(field.dataset.questionSection || '');
+        if (!id) return;
         jawaban[bagian + '_' + id] = {
-            id: id,
+            id: Number(id),
             bagian: bagian,
-            nilai: field.value.trim()
+            nilai: field.value == null ? '' : String(field.value).trim()
         };
     });
-
     const target = document.getElementById('jawaban_form_json');
     if (target) target.value = JSON.stringify(jawaban);
 }
@@ -2429,9 +2223,9 @@ function prepareSubmission() {
 
         if (!field.value || field.value.trim() === '') {
 
-            alert(
-                'Masih ada data wajib yang belum diisi. ' +
-                'Lengkapi seluruh formulir terlebih dahulu.'
+            swalWarning(
+                'Data Wajib Belum Lengkap',
+                'Masih ada data wajib yang belum diisi. Lengkapi seluruh formulir terlebih dahulu.'
             );
 
             field.focus();
@@ -2444,24 +2238,29 @@ function prepareSubmission() {
     const jurusanPengusul = document.getElementById('jurusan_pengusul');
 
     if (!namaPengusul.value.trim()) {
-        alert('Nama pengusul wajib diisi.');
+        swalWarning('Nama Pengusul Kosong', 'Nama pengusul wajib diisi.');
         namaPengusul.focus();
         return false;
     }
 
     if (!jurusanPengusul.value) {
-        alert('Jurusan wajib dipilih.');
+        swalWarning('Jurusan Belum Dipilih', 'Jurusan wajib dipilih.');
         jurusanPengusul.focus();
         return false;
     }
 
     const jenisBuku = getJenisBuku();
-    if (!jenisBuku) { alert('Pilih jenis isi buku terlebih dahulu.'); return false; }
-    if (!document.getElementById('pdf_bagian_a').files.length || !document.getElementById('pdf_bagian_b').files.length) {
-        alert('PDF Lampiran A dan B belum berhasil dibuat otomatis. Silakan kembali dan lanjutkan dari Lampiran A hingga Lampiran B selesai.');
+    if (!jenisBuku) {
+        swalWarning('Jenis Buku Belum Dipilih', 'Pilih jenis isi buku terlebih dahulu.');
         return false;
     }
-    // A dan B dibuat otomatis; dosen mengunggah Berkas Buku Lengkap dan RPS.
+    if (!document.getElementById('pdf_bagian_a').files.length || !document.getElementById('pdf_bagian_b').files.length) {
+        swalWarning(
+            'PDF Lampiran Belum Tersedia',
+            'PDF Lampiran A dan B belum berhasil dibuat otomatis. Silakan kembali dan lanjutkan dari Lampiran A hingga Lampiran B selesai.'
+        );
+        return false;
+    }
     const fileInputs = ['pdf_bagian_a', 'pdf_bagian_b', 'file_buku', 'rps_bahan_ajar'];
 
     for (const name of fileInputs) {
@@ -2471,12 +2270,15 @@ function prepareSubmission() {
         );
 
         if (!input || !input.files || input.files.length === 0) {
-            alert('Lengkapi semua berkas PDF yang diwajibkan untuk jenis buku yang dipilih.');
+            swalWarning(
+                'Berkas PDF Belum Lengkap',
+                'Lengkapi semua berkas PDF yang diwajibkan untuk jenis buku yang dipilih.'
+            );
             return false;
         }
 
         if (input.files[0].size > 10 * 1024 * 1024) {
-            alert('Ukuran setiap berkas maksimal 10 MB.');
+            swalWarning('Ukuran File Terlalu Besar', 'Ukuran setiap berkas maksimal 10 MB.');
             input.focus();
             return false;
         }
@@ -2487,7 +2289,7 @@ function prepareSubmission() {
             file.type !== 'application/pdf' &&
             !file.name.toLowerCase().endsWith('.pdf')
         ) {
-            alert('Semua berkas wajib menggunakan format PDF.');
+            swalWarning('Format File Salah', 'Semua berkas wajib menggunakan format PDF.');
             input.focus();
             return false;
         }
@@ -2496,9 +2298,7 @@ function prepareSubmission() {
     // DATA LAMPIRAN A
     const lampiranA = {
         nama_lengkap: getValue('in_nama'),
-        gelar_akademik: getValue('in_gelar'),
         nidn_nidk_nip_nik: getValue('in_nidn'),
-        nama_penulis_lengkap: getValue('in_penulis'),
         judul_naskah: getValue('in_judul'),
         bidang_ilmu: getValue('in_bidang'),
         sumber_pembelajaran: getValue('in_sumber'),
@@ -2530,8 +2330,8 @@ function prepareSubmission() {
                 : 'Anggota',
 
             nama: value('.p-nama'),
-            gelar: value('.p-gelar'),
             nidn: value('.p-nidn'),
+            bidang_keilmuan: value('.p-bidang-anggota'),
             alamat_rumah: value('.p-alamat'),
             no_hp: value('.p-hp'),
             email: value('.p-email'),
@@ -2578,7 +2378,7 @@ function prepareSubmission() {
             ],
 
             tte_nama: '',
-            tte_perihal: 'Pengajuan Program Fasilitasi Buku Ber-ISBN',
+            tte_perihal: PERIHAL_TTE,
             tte_generated: false
 
         });
@@ -2645,7 +2445,7 @@ function prepareSubmission() {
 
         nama_penandatangan: getValue('tte_nama_B'),
 
-        perihal: 'Pengajuan Program Fasilitasi Buku Ber-ISBN',
+        perihal: PERIHAL_TTE,
 
         qr_generated: document.getElementById('tte_qr_preview_B')?.style.display !== 'none'
     };
@@ -2677,6 +2477,16 @@ function prepareSubmission() {
             '<span class="spinner-border spinner-border-sm me-2"></span>Mengirim...';
     }
 
+    Swal.fire({
+        title: 'Mengirim Pengajuan...',
+        text: 'Mohon tunggu, jangan tutup halaman ini.',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        didOpen: () => {
+            Swal.showLoading();
+        }
+    });
+
     return true;
 }
 
@@ -2705,10 +2515,11 @@ document.addEventListener('DOMContentLoaded', function() {
 
         toggleRpsField();
         const perihalB = document.getElementById('tte_perihal_B');
-        if (perihalB) perihalB.value = 'Pengajuan Program Fasilitasi Buku Ber-ISBN';
+        if (perihalB) perihalB.value = PERIHAL_TTE;
     }
 
 });
+
 </script>
 
 <?php endif; ?>
